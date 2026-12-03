@@ -12234,7 +12234,7 @@ var WL_FLOW_IMG = {
     };
     var PROD_RC_SPECS_TR = {
       '14C13504':{en:'14C13504',vi:'14C13504'}, '1C20768':{en:'1C20768',vi:'1C20768'}, '14C08066':{en:'14C08066',vi:'14C08066'},
-      'CB40':{en:'CB40',vi:'CB40'}, '每捆400根':{en:'400/bundle',vi:'400/bó'}, '每捆440根':{en:'440/bundle',vi:'440/bó'}, '05号石子':{en:'Gravel #05',vi:'Sỏi #05'}, '焊条':{en:'Welding rod',vi:'Que hàn'}
+      'CB40':{en:'CB40',vi:'CB40'}, '每捆400根':{en:'400/bundle',vi:'400/bó'}, '每捆440根':{en:'440/bundle',vi:'440/bó'}, '05号石子':{en:'Gravel #05',vi:'Sỏi #05'}, '焊条':{en:'Welding rod',vi:'Que hàn'}, '焊条4.0':{en:'Welding rod 4.0',vi:'Que hàn 4.0'}
     };
     /* 取当前语言下的显示文本；中文返回原值，缺翻译回退原值 */
     function prodRcTr(kind, val){
@@ -12255,6 +12255,13 @@ var WL_FLOW_IMG = {
     /* 规格下拉里的「新增规格」占位选项值；不会存到 row.spec */
     var PROD_RC_ADD_SPEC = '::ADD_SPEC::';
     /* 规格显示：先走硬编码默认翻译，再按材料查找用户保存的多语规格 */
+    /* ★RC-SPEC-SUFFIX-20261203：中文规格常带数字后缀（焊条4.0 / 焊条3.2），
+       精确查表会漏；拆成「中文词根 + 后缀」后翻译词根，再拼回后缀。 */
+    function prodRcSpecSplit(v){
+      var s = String(v==null?'':v);
+      var m = s.match(/^(.*?)(\d+(?:\.\d+)?)$/);
+      return m ? {base:m[1].replace(/\s+$/,''), suffix:m[2]} : {base:s, suffix:''};
+    }
     function prodRcSpecDisplay(material, val){
       if(!val) return val;
       if(val === PROD_RC_ADD_SPEC) return pt('btn_add_spec_receipt') || '新增规格';
@@ -12262,9 +12269,18 @@ var WL_FLOW_IMG = {
       if(lang==='zh') return val;
       var hard = PROD_RC_SPECS_TR[val];
       if(hard && hard[lang]) return hard[lang];
+      var sp = prodRcSpecSplit(val);
+      if(sp.suffix){
+        var hb = PROD_RC_SPECS_TR[sp.base];
+        if(hb && hb[lang]) return hb[lang] + ' ' + sp.suffix;
+      }
       var all = prodRcSpecsAll(material);
       var idx = all.zh.indexOf(val);
       if(idx >= 0 && all[lang] && all[lang][idx]) return all[lang][idx];
+      if(sp.suffix){
+        idx = all.zh.indexOf(sp.base);
+        if(idx >= 0 && all[lang] && all[lang][idx]) return all[lang][idx] + ' ' + sp.suffix;
+      }
       return val;
     }
     /* ★APPR-SPEC-CANON-20261203：审批弹窗里显示的是当前语言文本，保存时必须反解回中文规范 key，
@@ -12278,10 +12294,20 @@ var WL_FLOW_IMG = {
       for(var k in tr){
         if(Object.prototype.hasOwnProperty.call(tr,k) && tr[k] && tr[k][lang] === v) return k;
       }
+      var sp = prodRcSpecSplit(v);
+      if(sp.suffix){
+        for(var k2 in tr){
+          if(Object.prototype.hasOwnProperty.call(tr,k2) && tr[k2] && tr[k2][lang] === sp.base) return k2 + sp.suffix;
+        }
+      }
       try{
         var all = prodRcSpecsAll(material);
         var idx = (all[lang] || []).indexOf(v);
         if(idx >= 0 && all.zh && all.zh[idx]) return all.zh[idx];
+        if(sp.suffix){
+          idx = (all[lang] || []).indexOf(sp.base);
+          if(idx >= 0 && all.zh && all.zh[idx]) return all.zh[idx] + sp.suffix;
+        }
       }catch(e){}
       return v;
     }
