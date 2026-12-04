@@ -7520,6 +7520,22 @@ var WL_FLOW_IMG = {
       if(PROD_MEM[id]) return PROD_MEM[id];              /* ★ 本地存储不可用时的内存兜底 */
       return def;
     }
+    /* ★PROD-SPEC-ZWSP-20261204（用户 2026-12-04：「刚录入 20000，点保存了也没上传，历史产出还是 0」）：
+       真因不是没上传 —— 服务器已收到 04/12 的 20,000 片；问题是规格键里混进了【零宽字符】
+       （'1,550×600×70\u200b'）。历史产出表的列头是干净规格，行里的键带不可见字符 → 一个都对不上 →
+       这一行任何规格列都渲染不出来，届计也变成 0；而"生产统计"直接按 finished 汇总，所以显示 20,000。
+       看起来就像"数据没保存/没上传"。这里统一把规格键洗成干净字符串。 */
+    function prod_specClean(s){
+      s = String(s==null?'':s);
+      try{
+        s = s.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g,'')
+             .replace(/[\u00a0\u3000\t]/g,' ')
+             .replace(/\s*×\s*/g,'×')
+             .replace(/\s+/g,' ')
+             .trim();
+      }catch(e){}
+      return s;
+    }
     function prod_normalizeDates(f){
       if(!f) return f;
       function norm(d){ return ymdToDmy(dmyToYmd(d)) || d; }
@@ -7538,6 +7554,46 @@ var WL_FLOW_IMG = {
         }
         f.production=np;
       }
+      /* ★PROD-SPEC-ZWSP-20261204：每日生产的规格键消毒（去零宽字符/统一 ×/合并重复键），
+         否则历史产出表按规格列渲染时一个都对不上 → 整行全 0、届计 0（数据其实在）。 */
+      try{
+        for(var _pd in f.production){ if(!f.production.hasOwnProperty(_pd)) continue;
+          var _prec = f.production[_pd];
+          if(!_prec || typeof _prec!=='object' || !_prec.lines || typeof _prec.lines!=='object') continue;
+          for(var _ln in _prec.lines){ if(!_prec.lines.hasOwnProperty(_ln)) continue;
+            var _pline = _prec.lines[_ln];
+            if(!_pline || typeof _pline!=='object') continue;
+            if(_pline.qty && typeof _pline.qty==='object'){
+              var _q2 = {};
+              for(var _sk in _pline.qty){ if(!_pline.qty.hasOwnProperty(_sk)) continue;
+                var _ck = prod_specClean(_sk); if(!_ck) continue;
+                _q2[_ck] = (+_q2[_ck]||0) + (+_pline.qty[_sk]||0);
+              }
+              _pline.qty = _q2;
+            }
+            if(_pline.qtyDetail && typeof _pline.qtyDetail==='object'){
+              var _d2 = {};
+              for(var _sk2 in _pline.qtyDetail){ if(!_pline.qtyDetail.hasOwnProperty(_sk2)) continue;
+                var _ck2 = prod_specClean(_sk2); if(!_ck2) continue;
+                var _src = _pline.qtyDetail[_sk2] || {}, _dst = _d2[_ck2] = _d2[_ck2] || {};
+                for(var _hk in _src){ if(!_src.hasOwnProperty(_hk)) continue; _dst[_hk] = (+_dst[_hk]||0) + (+_src[_hk]||0); }
+              }
+              _pline.qtyDetail = _d2;
+            }
+          }
+        }
+        if(f.finished && typeof f.finished==='object'){
+          var _f2 = {};
+          for(var _fk in f.finished){ if(!f.finished.hasOwnProperty(_fk)) continue;
+            var _cfk = prod_specClean(_fk); if(!_cfk) continue;
+            var _cur = _f2[_cfk] || {produced:0, delivered:0};
+            _cur.produced = (+_cur.produced||0) + (+((f.finished[_fk]||{}).produced)||0);
+            _cur.delivered = (+_cur.delivered||0) + (+((f.finished[_fk]||{}).delivered)||0);
+            _f2[_cfk] = _cur;
+          }
+          f.finished = _f2;
+        }
+      }catch(e){}
       if(f.workers && typeof f.workers==='object'){
         var nw={};
         for(var k in f.workers){ if(!f.workers.hasOwnProperty(k)) continue; var nk=norm(k); if(!nk) continue; var rec=f.workers[k];
@@ -14046,7 +14102,8 @@ var WL_FLOW_IMG = {
       h += '<div class="prod-sec-title" style="border-color:#6c757d;display:flex;align-items:center;justify-content:space-between;gap:10px;">'
         + '<span>'+pt('sec_history')+'</span>'
         + '<button class="prod-btn mini'+(PROD_HIST_HIDEZERO?' on':'')+'" type="button" onclick="prod_toggleHistZero()">'+(PROD_HIST_HIDEZERO?pt('hist_show_all'):pt('hist_hide_zero'))+'</button></div>';
-      h += prod_dailySelfCheckHtml(f);
+      /* ★PROD-SELFCHECK-OFF-20261204：用户 2026-12-04 明确要求删掉页面上这块自检/一键上传区块，
+         历史产出表上方不再显示任何诊断条（诊断函数保留但不再注入页面）。 */
       h += prod_dailyHistoryTable(f, specs);
       h += prod_eStatsSection(f);
       setTimeout(prodAutoBackfillWeatherE, 0);
