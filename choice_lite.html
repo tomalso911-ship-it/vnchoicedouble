@@ -44398,26 +44398,29 @@ function _hideSel(sel, hide){ try{ _hideEl(document.querySelector(sel), hide); }
 //   / 出库）没有中文文字 → 完全没被禁用，用户照样能点进去改数据（截图证据）。
 //   新实现：所有 input/select/textarea/contenteditable 一律禁用；按钮【默认全部禁用】，
 //   只放行「纯浏览」类：页签切换、查看/详情、导出、关闭/取消、展开折叠、翻页、日期浏览。
-/* ★PERM-RO-SCROLL-20261204（用户 2026-12-04）：「查看」用户必须能滚动浏览 + 能看预览，
-   其它录入/操作一律不可以。三条放行：
-     ① 滚动控件（水平/垂直滚动条、翻页把手、四向滚动按钮）—— 不是录入，属纯浏览；
-     ② 预览类（预览报告、报告/表格分析、附件与上传文件的在线预览、放大/全屏、详情、导出）；
-     ③ 页签切换 / 关闭取消 / 展开折叠 / 排序筛选。
-   判断依据同时看「文字 + title + aria-label」与「onclick 里的函数名」，避免只认中文把
-   越南语/英语界面漏掉。 */
+/* ★PERM-RO-VIEWONLY-20261204（用户 2026-12-04 再次明确，最高优先）：
+   「查看」= 只许看。① 任何输入框一律禁止（连日期选择框也不给）；② 任何按钮一律禁止；
+   ③ 【唯一例外】是「查看类」按钮：查看 / 预览 / 详情 / 阅览 / 报告预览。
+   滚动条不是按钮（属浏览），保留可用；页签切换、关闭/取消、展开折叠也保留，
+   否则连内容都看不到、弹窗都关不掉。
+   ★ 判断顺序：写入/导出类关键词先【否决】，再看是否命中毒白名单，避免「导出报告」
+     「提交报告」被「报告」二字带进白名单。 */
 var _RO_ALLOW_SEL = '.prod-tab,.inst-tab,.wl-tab,.eq-tab,.seg-btn,.tab,.tb-item,.mmax-btn,' +
   '.close,.comm-close,.cp-close,.cm-close,.cpr-close,.gsr-close,.addm-close,.rpt-close,' +
-  '.appr-drawer-close,.dv-close,.pt-close,.icon-report,.icon-view,.cp-nav,.cp-clear,' +
-  /* 滚动相关（含财务/权益自建 Excel 横滑条、签约表底部横滑条） */
+  '.appr-drawer-close,.dv-close,.pt-close,' +
+  /* 查看类图标（眼睛 / 报告） */
+  '.icon-view,.icon-report,' +
+  /* 滚动条（不是按钮，滚动是浏览行为） */
   '.fin-hscroll,.fin-hscroll-btn,.fin-hscroll-track,.fin-hscroll-thumb,' +
   '.won-hscroll,.won-hscroll-inner,[class*="scroll-btn"],[class*="hscroll"],[data-ro-scroll],' +
-  /* 预览/文件阅览入口 */
-  '[data-preview],[data-ro-allow="1"],.attach-item,.file-item,.lib-file-item,.pdf-page';
-var _RO_ALLOW_WORDS = /查看|详情|导出|关闭|取消|展开|折叠|上一页|下一页|上一条|下一条|全部|筛选|排序|View|Detail|Export|Close|Cancel|Expand|Collapse|Prev|Next|Filter|All|Xem|Chi tiết|Xuất|Đóng|Hủy|Mở rộng|Thu gọn|预览|报告|附件|文件|在线|阅览|PDF|图片|放大|缩小|全屏|滚动|Preview|Report|Attachment|File|Online|Zoom|Full|Scroll/i;
-/* onclick 里的函数名（比文字更可靠；只认真正「看」的函数，绝不放进 save/submit/edit/del） */
-var _RO_ALLOW_ONCLICK = /preview|openReport|viewReport|showReport|reportOpen|openFile|viewFile|previewFile|openPdf|pdfPreview|zoom|fullscreen|print|scroll/i;
-/* 写入/操作类关键词：命中即一律禁用（优先级高于放行规则） */
-var _RO_DENY_WORDS = /保存|提交|删除|移除|新增|添加|编辑|修改|上传|导入|录入|审核|通过|驳回|确认|确定|分配|标记|恢复|重置|清空|同步|保存|Save|Submit|Delete|Remove|Add|Edit|Modify|Upload|Import|Approve|Reject|Reset|Clear|Restore/i;
+  /* 显式标了「只读可点」的查看入口 */
+  '[data-view-only="1"],[data-preview],[data-ro-allow="1"]';
+/* 白名单只留「看」的动词（+ 返回/关闭这类纯导航，否则进得去出不来） */
+var _RO_ALLOW_WORDS = /查看|预览|阅览|详情|报告|返回|关闭|取消|展开|折叠|上一页|下一页|上一条|下一条|上一天|下一天|前一天|后一天|View|Preview|Detail|Report|Back|Close|Cancel|Expand|Collapse|Prev|Next|Xem|Chi tiết|Báo cáo|Quay lại|Đóng|Hủy|Mở rộng|Thu gọn/i;
+/* onclick 里的函数名白名单（只认真正「看」的函数） */
+var _RO_ALLOW_ONCLICK = /preview|openReport|viewReport|showReport|reportOpen|viewFile|openFilePreview|pdfPreview|openPdfPreview/i;
+/* 写入 / 导出 / 打印 / 设置类关键词：命中即一律禁用（优先级高于白名单） */
+var _RO_DENY_WORDS = /保存|提交|删除|移除|新增|添加|编辑|修改|上传|导入|导出|下载|打印|录入|审核|通过|驳回|确认|确定|分配|标记|恢复|重置|清空|同步|设置|排序|筛选|备份|回滚|Save|Submit|Delete|Remove|Add|Edit|Modify|Upload|Import|Export|Download|Print|Approve|Reject|Reset|Clear|Restore|Backup|Sort|Filter/i;
 function _roIsPreview(el){
   try{
     var oc = (el.getAttribute && el.getAttribute('onclick')) || '';
@@ -44429,8 +44432,9 @@ function _roIsPreview(el){
     return _RO_ALLOW_WORDS.test(t);
   }catch(e){ return false; }
 }
-/* 只读时仍然允许切换的「查看用」控件（否则没法翻日期/看别的区域） */
-var _RO_ALLOW_IDS = { pe_date: 1, ic_date: 1, pc_date: 1, pe_holiday: 1, ic_holiday: 1 };
+/* ★PERM-RO-VIEWONLY-20261204：不再保留任何输入框例外 —— 连日期/假期选择框也禁用
+   （用户明确：查看权限【绝对不允许录入任何输入框】）。空对象 = 全部禁用。 */
+var _RO_ALLOW_IDS = {};
 function _roMark(el, on){
   if (!el) return;
   try{
@@ -44736,7 +44740,15 @@ function _applyTabGroupPerms(tabBoxSel, bodySel, tabSel, pid, keyFn){
   }catch(e){}
   var body = document.querySelector(bodySel);
   if (!body) return;
+  /* ★PERM-RO-VIEWONLY-20261204：只读范围必须覆盖【整个项目详情容器】
+     （标题栏的返回/编辑/保存/导出、工具条、页签、内容区），旧代码只锁 #prod-tab-body，
+     详情头部那些按钮在「查看」下依然能点。 */
+  var _detailSel = (tabBoxSel === '#prod-tabs') ? '#prod-detail'
+                  : (tabBoxSel === '#inst-tabs') ? '#inst-detail'
+                  : (tabBoxSel === '#wl-tabs')   ? '#wl-detail' : null;
+  var _detailEl = _detailSel ? document.querySelector(_detailSel) : null;
   _clearRO(body);
+  if (_detailEl) _clearRO(_detailEl);
   var actK = null;
   try{ var a2 = document.querySelector(tabBoxSel + ' ' + tabSel + '.active'); actK = a2 ? a2.getAttribute('data-key') : null; }catch(e){}
   var lv = actK ? permLvProj(pid, keyFn(actK)) : 'view';
@@ -44749,6 +44761,7 @@ function _applyTabGroupPerms(tabBoxSel, bodySel, tabSel, pid, keyFn){
     try{ if (typeof PROD_PE_EDIT_MODE !== 'undefined') PROD_PE_EDIT_MODE = false; }catch(e){}
     try{ if (window.__PE_FORCE_RO !== undefined) window.__PE_FORCE_RO = true; }catch(e){}
     _applyRO(body);
+    if (_detailEl) _applyRO(_detailEl);   /* 连同详情头部/工具栏一起锁 */
   }
   return lv;
 }
