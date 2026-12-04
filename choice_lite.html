@@ -9393,6 +9393,13 @@ var WL_FLOW_IMG = {
       }
       /* ★I18N-ATTR-20261204：页签重建后补一次属性本地化（title/placeholder 是硬编码中文） */
       try{ if(window.__i18nLocalizeAttrs) setTimeout(function(){ try{ window.__i18nLocalizeAttrs(body); }catch(e){} }, 0); }catch(e){}
+      /* ★PERM-RO-STRICT-20261204：每次重建都必须重新落一次只读锁（新生成的按钮/输入框默认是启用的）。
+         用作用域内的 PROD_CUR / key 直接判权限，不依赖全局变量是否可见。 */
+      try{
+        var _lvP = (typeof permLvProj === 'function') ? permLvProj(_curPid(PROD_CUR), 'prod_' + key) : 'edit';
+        if (_lvP !== 'edit' && typeof _applyRO === 'function') _applyRO(body);
+      }catch(e){}
+      try{ if(typeof applyProdPerms==='function') setTimeout(function(){ try{ applyProdPerms(); }catch(e){} }, 0); }catch(e){}
     }
     /* ★PERF-CHART-DEFER-20261108：把绘图推到「表格已经上屏」之后执行。
        ★不能用裸 setTimeout(0)：那仍会在下一帧之前跑，重的 canvas 绘制会把首帧一起推后
@@ -14007,6 +14014,12 @@ var WL_FLOW_IMG = {
     }
     function prod_tabE(f){
       prod_syncFinished(f);   /* ★PROD-FIN-SYNC-20261204：进页先按 production 重建 finished（自检/汇总/统计口径一致） */
+      /* ★PERM-RO-STRICT-20261204：权限不是「编辑」→ 直接按只读渲染（没有输入框，只有只读卡），
+         而不是「渲染出输入框后再禁用」。这样只读用户连编辑入口都点不进去。 */
+      try{
+        var _lvE = (typeof permLvProj === 'function') ? permLvProj(_curPid(PROD_CUR), 'prod_E') : 'edit';
+        if (_lvE !== 'edit'){ PROD_PE_EDIT_MODE = false; }
+      }catch(e){}
       var todayYmd = prod_today();
       var todayDmy = ymdToDmy(todayYmd);
       if(!PROD_PE_DRAFT || PROD_PE_DRAFT._cur !== PROD_CUR){ PROD_PE_ENTRY_IDX = -1; PROD_PE_DRAFT = prod_dailyDraftFor(todayDmy); }
@@ -15169,6 +15182,8 @@ var WL_FLOW_IMG = {
       PROD_AUTOSAVE_T = setTimeout(function(){ try{ prod_dailyAutoSaveNow(); }catch(e){} }, 2500);
     }
     function prod_dailyAutoSaveNow(){
+      /* ★PERM-RO-STRICT-20261204：只读账号不许自动保存 */
+      try{ if(typeof permLvProj==='function' && permLvProj(_curPid(PROD_CUR),'prod_E')!=='edit') return false; }catch(e){}
       var f = prod_get(PROD_CUR); if(!f || !PROD_PE_DRAFT) return false;
       var d = prod_dmy(PROD_PE_DRAFT.date || prod_val('pe_date') || ymdToDmy(prod_today()));
       if(!d) return false;
@@ -15202,6 +15217,15 @@ var WL_FLOW_IMG = {
       return true;
     }
     function prod_saveProduction(){
+      /* ★PERM-RO-STRICT-20261204：只读账号不许写每日生产 */
+      try{
+        if(typeof permLvProj==='function' && permLvProj(_curPid(PROD_CUR),'prod_E')!=='edit'){
+          try{ prod_toast(i18nTip('没有编辑权限：当前账号对该项目的「每日生产」是只读',
+            'No edit permission: daily production is read-only for this account.',
+            'Không có quyền sửa: sản xuất hằng ngày chỉ được xem với tài khoản này.')); }catch(_){}
+          return;
+        }
+      }catch(e){}
       var f = prod_get(PROD_CUR);
       var d = prod_dmy(prod_val('pe_date')||ymdToDmy(prod_today()));
       var ymd = prod_ymd(d);
@@ -16923,6 +16947,15 @@ var WL_FLOW_IMG = {
       var ov=document.getElementById('prodOpOverlay'); if(ov) ov.classList.remove('show');
     }
     function prod_saveOp(){
+      /* ★PERM-RO-STRICT-20261204：出库/入库只读账号禁止提交 */
+      try{
+        if(typeof permLvProj==='function' && permLvProj(_curPid(PROD_CUR),'prod_H')!=='edit'){
+          try{ prod_toast(i18nTip('没有编辑权限：出库/入库当前为只读',
+            'No edit permission: outbound/inbound is read-only.',
+            'Không có quyền sửa: xuất/nhập kho chỉ được xem.')); }catch(_){}
+          return;
+        }
+      }catch(e){}
       if(PROD_OP_IDX==null || !PROD_OP_KEY) return;
       var f = prod_get(PROD_CUR); if(!f) return;
       var ho = f.houseOut || (f.houseOut={});
@@ -44332,30 +44365,96 @@ function _anyProjApproval(){
 }
 function _hideEl(el, hide){ if (el) el.style.display = hide ? 'none' : ''; }
 function _hideSel(sel, hide){ try{ _hideEl(document.querySelector(sel), hide); }catch(e){} }
-// 只读：禁用表单控件 + 屏蔽"写"类按钮（按中/英/越关键词匹配，尽力而为）
-var _RO_WORDS = /保存|新增|添加|编辑|删除|移除|提交|导入|上传|确认|应用|清空|重置|Save|Add|Edit|Delete|Remove|Submit|Import|Upload|Confirm|Apply|Reset|Lưu|Thêm|Sửa|Xóa|Gửi|Xác|Áp|Đặt/i;
+// ★PERM-RO-STRICT-20261204（用户 2026-12-04 明确要求）：
+//   只读 = 完全禁止录入，而且「操作列保留但不可点、按钮全部变灰不可点」。
+//   旧实现只按关键词（保存/编辑/删除…）匹配按钮文字，操作列里的图标按钮（✏️📋🗑️ / ⬆ 入库
+//   / 出库）没有中文文字 → 完全没被禁用，用户照样能点进去改数据（截图证据）。
+//   新实现：所有 input/select/textarea/contenteditable 一律禁用；按钮【默认全部禁用】，
+//   只放行「纯浏览」类：页签切换、查看/详情、导出、关闭/取消、展开折叠、翻页、日期浏览。
+var _RO_ALLOW_SEL = '.prod-tab,.inst-tab,.wl-tab,.eq-tab,.seg-btn,.tab,.tb-item,.mmax-btn,' +
+  '.close,.comm-close,.cp-close,.cm-close,.cpr-close,.gsr-close,.addm-close,.rpt-close,' +
+  '.appr-drawer-close,.dv-close,.pt-close,.icon-report,.icon-view,.cp-nav,.cp-clear';
+var _RO_ALLOW_WORDS = /查看|详情|导出|关闭|取消|展开|折叠|上一页|下一页|上一条|下一条|全部|筛选|排序|View|Detail|Export|Close|Cancel|Expand|Collapse|Prev|Next|Filter|All|Xem|Chi tiết|Xuất|Đóng|Hủy|Mở rộng|Thu gọn/i;
+/* 只读时仍然允许切换的「查看用」控件（否则没法翻日期/看别的区域） */
+var _RO_ALLOW_IDS = { pe_date: 1, ic_date: 1, pc_date: 1, pe_holiday: 1, ic_holiday: 1 };
+function _roMark(el, on){
+  if (!el) return;
+  try{
+    if (on){
+      el.classList.add('perm-ro');
+      el.style.opacity = '.45';
+      el.style.filter = 'grayscale(1)';
+      el.style.pointerEvents = 'none';
+      if ('disabled' in el) el.disabled = true;
+      el.setAttribute('aria-disabled', 'true');
+      el.setAttribute('tabindex', '-1');
+      el.__roApplied = 1;
+    } else {
+      el.classList.remove('perm-ro');
+      el.style.opacity = '';
+      el.style.filter = '';
+      el.style.pointerEvents = '';
+      if ('disabled' in el && !el.__roWasDisabled) el.disabled = false;
+      el.removeAttribute('aria-disabled');
+      el.removeAttribute('tabindex');
+      el.__roApplied = 0;
+    }
+  }catch(e){}
+}
 function _applyRO(container){
   if (!container) return;
   try{
+    /* ① 所有录入控件禁用（日期/假期这类纯浏览的除外） */
     var ctrls = container.querySelectorAll('input, select, textarea, [contenteditable="true"]');
-    for (var i=0;i<ctrls.length;i++){ try{ ctrls[i].disabled = true; }catch(e){} }
-    var btns = container.querySelectorAll('button, .btn');
+    for (var i=0;i<ctrls.length;i++){
+      var c = ctrls[i];
+      if (c.__roApplied) continue;
+      if (!c.__roWasDisabled) c.__roWasDisabled = !!c.disabled;
+      if (c.id && _RO_ALLOW_IDS[c.id]) continue;
+      _roMark(c, true);
+    }
+    /* ② 按钮：默认全部灰掉，只放行浏览类 */
+    var btns = container.querySelectorAll('button, .btn, [role="button"], .prod-op');
     for (var j=0;j<btns.length;j++){
       var b = btns[j];
-      var txt = (b.textContent||'') + ' ' + (b.getAttribute('title')||'');
-      if (_RO_WORDS.test(txt)){
-        b.classList.add('perm-ro'); b.style.opacity = '.5'; b.style.pointerEvents = 'none';
-      }
+      if (b.__roApplied) continue;
+      var txt = (b.textContent||'') + ' ' + (b.getAttribute('title')||'') + ' ' + (b.getAttribute('aria-label')||'');
+      if (b.matches && b.matches(_RO_ALLOW_SEL)) continue;
+      if (_RO_ALLOW_WORDS.test(txt)) continue;
+      if (!b.__roWasDisabled) b.__roWasDisabled = !!b.disabled;
+      _roMark(b, true);
+    }
+    /* ②-b 安装甘特是 iframe（独立文档，外面的 disabled 管不到）→ 直接让整块不可交互 */
+    var ifr = container.querySelectorAll('iframe');
+    for (var f2=0; f2<ifr.length; f2++){
+      ifr[f2].style.pointerEvents = 'none';
+      ifr[f2].setAttribute('data-ro-iframe', '1');
+    }
+    /* ③ 只读时把「可点击的行/卡片」也挡掉（onclick 挂在 td/div 上的那种） */
+    var cells = container.querySelectorAll('td[onclick], .prod-card[onclick], .pe-chip[onclick]');
+    for (var k=0;k<cells.length;k++){
+      var d = cells[k];
+      if (d.__roApplied) continue;
+      d.__roApplied = 1;
+      d.style.pointerEvents = 'none';
+      d.style.opacity = '.85';
+      d.setAttribute('data-ro-cell', '1');
     }
   }catch(e){}
 }
 function _clearRO(container){
   if (!container) return;
   try{
-    var ctrls = container.querySelectorAll('input, select, textarea, [contenteditable="true"]');
-    for (var i=0;i<ctrls.length;i++){ try{ ctrls[i].disabled = false; }catch(e){} }
-    var ro = container.querySelectorAll('.perm-ro');
-    for (var j=0;j<ro.length;j++){ try{ ro[j].classList.remove('perm-ro'); ro[j].style.opacity=''; ro[j].style.pointerEvents=''; }catch(e){} }
+    var _ifr = container.querySelectorAll('iframe[data-ro-iframe]');
+    for (var _fi=0;_fi<_ifr.length;_fi++){ _ifr[_fi].style.pointerEvents=''; _ifr[_fi].removeAttribute('data-ro-iframe'); }
+    var all = container.querySelectorAll('.perm-ro, [data-ro-cell], input, select, textarea, [contenteditable="true"], button, .btn');
+    for (var i=0;i<all.length;i++){
+      var el = all[i];
+      if (el.__roApplied || el.getAttribute('data-ro-cell') === '1'){
+        _roMark(el, false);
+        el.removeAttribute('data-ro-cell');
+      }
+    }
   }catch(e){}
 }
 // ---- 签约项目：新建 / 导出按钮 + 行内 4 按钮（表格反复重渲染 → 用 CSS 类控制）----
@@ -44520,19 +44619,16 @@ function _applyTabGroupPerms(tabBoxSel, bodySel, tabSel, pid, keyFn){
   var actK = null;
   try{ var a2 = document.querySelector(tabBoxSel + ' ' + tabSel + '.active'); actK = a2 ? a2.getAttribute('data-key') : null; }catch(e){}
   var lv = actK ? permLvProj(pid, keyFn(actK)) : 'view';
-  /* ★PE-RO-CHIPS-20261110：每日生产(E) 自带「只读/编辑」双模式（PROD_PE_EDIT_MODE）。
-     用户已经显式进入编辑态（点编辑按钮 / 点猪舍胶囊）时，通用只读层不得再把输入框、
-     数量框和「保存当日生产」按钮禁用 —— 否则会出现「编辑按钮能点开、界面也切到编辑，
-     但一个字都填不了」的假死。C/D/H/F 等其它标签仍完全按权限只读。 */
-  var _peSelfMode = false;
-  try{
-    var _peFlag = (typeof PROD_PE_EDIT_MODE !== 'undefined') && !!PROD_PE_EDIT_MODE;
-    /* 兜底：PROD_PE_EDIT_MODE 若被包在生产模块闭包里，全局直接看不到 →
-       用 DOM 事实判断（编辑态才会有规格数量输入框，只读卡永远没有输入框） */
-    var _peDomEdit = !!body.querySelector('.pe-specrows input, .pe-specrow input');
-    _peSelfMode = (tabBoxSel === '#prod-tabs') && String(actK) === 'E' && (_peFlag || _peDomEdit);
-  }catch(e){}
-  if (lv !== 'edit' && !_peSelfMode) _applyRO(body);
+  /* ★PERM-RO-STRICT-20261204（用户 2026-12-04）：
+     旧版这里对「每日生产(E)」开了个 _peSelfMode 例外（只要页面进了编辑态就跳过只读），
+     结果权限=查看的用户仍然能填数量、能点保存（截图证据）。
+     新规则：**权限不是 edit 就一律只读，没有任何自模式例外**，
+     并且强制把 E 页踢出编辑态（否则会出现「有输入框但全禁用」的怪界面）。 */
+  if (lv !== 'edit'){
+    try{ if (typeof PROD_PE_EDIT_MODE !== 'undefined') PROD_PE_EDIT_MODE = false; }catch(e){}
+    try{ if (window.__PE_FORCE_RO !== undefined) window.__PE_FORCE_RO = true; }catch(e){}
+    _applyRO(body);
+  }
   return lv;
 }
 // ★PERM-PID-FIX-20261019：PROD_CUR / INST_CUR 存的是 **项目 id 数字**（不是对象！），
@@ -83773,6 +83869,15 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     inst_updateTabBadges();
     /* ★SLATS-SOLID-BOX-20261108：安装 A/B/C 内容重建后立刻补齐「实心板 YES 双线黑框」 */
     try{ slatsSolidNow(body); }catch(e){}
+    /* ★PERM-RO-STRICT-20261204：安装页重建后重新落只读锁（区域下拉/猪舍/小组/安装数量全部禁用）。
+       ★注意必须在这里直接用作用域内的 INST_CUR 判权限：全局的 applyInstPerms 依赖
+         `typeof INST_CUR !== 'undefined'`，而 INST_CUR 在安装闭包里 → 全局取不到 → pid=null →
+         旧逻辑直接 return，只读锁从来没落到安装页上（用户截图证据）。 */
+    try{
+      var _lvI = (typeof permLvProj === 'function') ? permLvProj(_curPid(INST_CUR), 'inst_' + key) : 'edit';
+      if (_lvI !== 'edit' && typeof _applyRO === 'function') _applyRO(body);
+    }catch(e){}
+    try{ if(typeof applyInstPerms==='function') setTimeout(function(){ try{ applyInstPerms(); }catch(e){} }, 0); }catch(e){}
   }
 
   /* ---------- 子标签 A：安装计划总览 ---------- */
@@ -87560,6 +87665,11 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     }catch(e){ /* 甘特同步失败不能影响主流程（数据已先落盘） */ }
   }
   function inst_saveWorkers(silent, f){
+    /* ★PERM-RO-STRICT-20261204：权限=查看 的账号绝对不许写（渲染时还会自动调一次本函数）。 */
+    try{
+      if (typeof permLvProj === 'function' && typeof _curPid === 'function'
+          && permLvProj(_curPid(INST_CUR), 'inst_C') !== 'edit') return;
+    }catch(e){}
     /* [锁死] 只读模式或非 C 标签下没有有效输入框，禁止读取空表单覆盖已保存数据。 */
     if(!INST_TAB_C_EDIT_MODE || INST_ACTIVE_TAB !== 'C') return;
     /* [锁死] 防御：编辑态下若实际并未渲染可编辑表单（#ic_zones_wrap 不存在），
