@@ -66643,7 +66643,7 @@ function submitAuth() {
       /* ★CC-FOOTFEE-20261114：需求信息表表尾新增 运输费/安装费(可隐藏)/增值税率，全部存 demand 下 */
       demand:{ months:1, workDays:0, prodDays:0, instDays:0, crew:{ size:5, driver:1, assist:1, indoor:3, perDay:200, groups:2 },
                /* ★CC-VAT8-20261115（用户 2026-11-15）：增值税税率默认 8%，可改，最多保留 2 位小数（8.5 / 8.25 均合法） */
-               feeTransport:0, hideTransport:0, feeInstall:0, hideInstall:0, vatRate:8, cur:'VND',
+               feeTransport:0, hideTransport:0, feeInstall:0, hideInstall:0, hideVat:0, vatRate:8, cur:'VND',
                /* ★CC-DISC-20261114：优惠后的总价 + 该行是否打印（NO=打印不出现） */
                discount:0, discountPrint:'NO',
                /* ★CC-QUOTE-20261115：报价结构表头（报价方 Quoted by 固定，不存这里） */
@@ -66984,6 +66984,7 @@ function submitAuth() {
       '.ccg-tb tfoot td.ccg-foot-amt .ccg-fee-in{width:100%;max-width:150px;min-width:0;}',
       '.ccg-rate-in{width:46px;height:17px;box-sizing:border-box;border:1px solid #cfd8e3;border-radius:3px;background:#fffde7;text-align:center;font-size:9px;font-weight:700;color:#1565c0;font-family:inherit;padding:0 2px;outline:none;vertical-align:middle;}',
       '.ccg-rate-in:focus{border-color:#1a73e8;background:#fff;}',
+      '#ccg_vat_rate{background:#fff200 !important;border-color:#d4a900 !important;color:#0d47a1 !important;}',
       '.ccg-tb tfoot tr.ccg-total-row td{background:#ffe0b2;font-weight:800;font-size:10px;}',
       '.ccg-tb tfoot tr.ccg-total-row td.ccg-foot-lab{color:#bf360c;}',
       '.ccg-tg-sep{width:1px;height:16px;background:#e0e0e0;display:inline-block;margin:0 2px;}',
@@ -68111,6 +68112,7 @@ function submitAuth() {
       qSet('ccq_ins_amt', ccGridMoney(fs2.feeI));
       qSet('ccq_disc_amt', ccGridMoney(Math.round(Number(qD.discount) || 0)));
       qSet('ccq_vat_rate', Number(fs2.rate).toFixed(2));
+      qSet('cc_vat', Number(fs2.rate).toFixed(2));
       qSet('ccq_total_lbl', ccFootTotalLabel());
       ((qD.specs) || []).forEach(function(sp, qi){
         qSet('ccq_p_' + qi, ccGridMoney(ccSpecBlockPrice(sp)));
@@ -68315,7 +68317,7 @@ function submitAuth() {
      · 金额一律越南盾（₫ + 千位符）；数据存 CC_DATA.demand，走原有 prod_kv 自动保存，不影响任何既有成本口径。 */
   function ccFootState(){
     var d = (CC_DATA && CC_DATA.demand) || {};
-    var showT = !Number(d.hideTransport), showI = !Number(d.hideInstall);
+    var showT = !Number(d.hideTransport), showI = !Number(d.hideInstall), showVat = !Number(d.hideVat);
     var feeT = Math.round(Number(d.feeTransport) || 0);
     var rate = ccRate2(d.vatRate); // ★CC-VAT8-20261115：默认 8%，可改，最多 2 位小数
     /* ★CC-INSTFEE-20261114：小计按【剔除安装费】的单价算；安装费 = 含安装单价的小计 − 剔除后的小计，
@@ -68330,7 +68332,7 @@ function submitAuth() {
     var feeI = showI ? Math.max(0, fullSub - base) : 0;
     var tT = showT ? feeT : 0, tI = showI ? feeI : 0;
     var vat = Math.round((base + tT + tI) * rate / 100);
-    return { showT:showT, showI:showI, feeT:feeT, feeI:feeI, rate:rate, base:base, fullSub:fullSub,
+    return { showT:showT, showI:showI, showVat:showVat, feeT:feeT, feeI:feeI, rate:rate, base:base, fullSub:fullSub,
              qty:qty, area:area, subT:tT, subI:tI, vat:vat, total:(base + tT + tI + vat) };
   }
   /* 含税总价行的描述文字（三语，按当前显隐/是否为 0 动态拼） */
@@ -68383,9 +68385,11 @@ function submitAuth() {
         '<input class="ccg-fee-in ccg-fee-auto" id="ccg_fee_ins" value="' + ccGridMoney(fs.feeI) + '" readonly tabindex="-1" title="' + ccEsc2(T('instFeeAuto')) + '">',
         eye('ins', T('feeHide')), dual);
     }
-    out += ccFootRowHtml('ccg_row_vat', 'ccg-vat-row',
-      T('vat') + ' · ' + T('vatRateLbl') + ' <input class="ccg-rate-in" id="ccg_vat_rate" value="' + Number(fs.rate).toFixed(2) + '" inputmode="decimal" autocomplete="off"' + (ro ? ' disabled' : '') + '> %',
-      '<span id="ccg_vat_amt">' + ccGridMoney(fs.vat) + '</span>', '', dual);
+    if(fs.showVat){
+      out += ccFootRowHtml('ccg_row_vat', 'ccg-vat-row',
+        T('vat') + ' · ' + T('vatRateLbl') + ' <input class="ccg-rate-in" id="ccg_vat_rate" value="' + Number(fs.rate).toFixed(2) + '" inputmode="decimal" autocomplete="off"' + (ro ? ' disabled' : '') + '> %',
+        '<span id="ccg_vat_amt">' + ccGridMoney(fs.vat) + '</span>', eye('vat', T('feeHide')), dual);
+    }
     out += ccFootRowHtml('ccg_row_total', 'ccg-total-row',
       '<span id="ccg_total_lbl">' + ccFootTotalLabel() + '</span>',
       '<span id="ccg_total_amt">' + ccGridMoney(fs.total) + '</span>', '', dual);
@@ -68411,9 +68415,12 @@ function submitAuth() {
     if(k === 'tpt'){
       if(Number(d.hideTransport)){ d.hideTransport = 0; }
       else { d.hideTransport = 1; d.feeTransport = 0; }
-    } else {
+    } else if(k === 'ins'){
       if(Number(d.hideInstall)){ d.hideInstall = 0; }
       else { d.hideInstall = 1; d.feeInstall = 0; }
+    } else if(k === 'vat'){
+      /* ★CC-VATHIDE-20261204：仅隐藏显示，不清零税额——含税总价仍含 VAT，避免总价变形 */
+      d.hideVat = Number(d.hideVat) ? 0 : 1;
     }
     lib_renderCostBody();
     ccScheduleSave();
@@ -69405,7 +69412,7 @@ function submitAuth() {
     tf += '</tr>';
     if(fs.showT) tf += footRow('ccq-feerow' + (fs.feeT ? '' : ' ccq-zero'), ccT('feeTransport'), ccGridMoney(fs.feeT), 'ccq_tpt_amt');
     if(fs.showI) tf += footRow('ccq-feerow' + (fs.feeI ? '' : ' ccq-zero'), ccT('feeInstall'), ccGridMoney(fs.feeI), 'ccq_ins_amt');
-    tf += footRow('ccq-vatrow', ccT('vat') + ' · ' + ccT('vatRateLbl') + ' <b id="ccq_vat_rate">' + Number(fs.rate).toFixed(2) + '</b> %', ccGridMoney(fs.vat), 'ccq_vat_amt');
+    if(fs.showVat) tf += footRow('ccq-vatrow', ccT('vat') + ' · ' + ccT('vatRateLbl') + ' <b id="ccq_vat_rate">' + Number(fs.rate).toFixed(2) + '</b> %', ccGridMoney(fs.vat), 'ccq_vat_amt');
     tf += footRow('ccq-totalrow', '<span id="ccq_total_lbl">' + ccFootTotalLabel() + '</span>', ccGridMoney(fs.total), 'ccq_total_amt');
     tf += footRow('ccq-discrow', ccT('discTotal'), ccGridMoney(Math.round(Number(d.discount) || 0)), 'ccq_disc_amt');
     h += '<table class="ccq-tb' + (dual ? ' ccq-dual' : '') + '">' + hd
@@ -69825,7 +69832,7 @@ function submitAuth() {
               s.nl, s.rL, s.nw, s.rW, s.solid, s.hole, s.price, s.remark].join('|');
     }).join('#');
     return { date: q.date || '', rows: rows,
-             fees: [ !!Number(d.hideTransport), Number(d.feeTransport) || 0,
+             fees: [ !!Number(d.hideTransport), Number(d.feeTransport) || 0, !!Number(d.hideVat),
                      !!Number(d.hideInstall), Number(d.discount) || 0,
                      Number(d.vatRate) || 0, Number(d.mgmtPct) || 0, Number(d.margin) || 0 ].join('|') };
   }
@@ -70056,6 +70063,7 @@ function submitAuth() {
     cmp('num', demSec + ' · ' + ccvTxt('verVatRate'),      dA.vatRate,      dB.vatRate,      'num');
     var prn = function(v){ return Number(v) ? ccT('verPrintYes') : ccT('verPrintNo'); };
     cmp('text', demSec + ' · ' + ccvTxt('verFeeTransport') + ' · ' + ccvTxt('verHideShow'), prn(dA.hideTransport), prn(dB.hideTransport), 'text');
+    cmp('text', demSec + ' · ' + ccvTxt('verVat') + ' · ' + ccvTxt('verHideShow'), prn(dA.hideVat), prn(dB.hideVat), 'text');
     cmp('text', demSec + ' · ' + ccvTxt('verFeeInstall')   + ' · ' + ccvTxt('verHideShow'), prn(dA.hideInstall),   prn(dB.hideInstall),   'text');
     cmp('text', demSec + ' · ' + ccvTxt('verDiscount')     + ' · ' + ccvTxt('verHideShow'),
         (String(dA.discountPrint || 'NO').toUpperCase() === 'NO' ? ccT('verPrintNo') : ccT('verPrintYes')),
@@ -71109,7 +71117,8 @@ function submitAuth() {
       ccSumRow(ccT('totalCost'), 'cc_v_total', 'cc-big') +
       ccSumRow(ccT('margin') + '：<input class="cc-in cc-pct" id="cc_margin" value="' + (Number(CC_DATA.margin) || 0) + '" inputmode="decimal"' + roAttr + '> %', 'cc_v_profit') +
       ccSumRow(ccT('priceNoVat'), 'cc_v_pnovat') +
-      ccSumRow(ccT('vat') + '：<input class="cc-in cc-pct" id="cc_vat" value="' + ccRate2(CC_DATA.vat).toFixed(2) + '" inputmode="decimal"' + roAttr + '> %', 'cc_v_vat') + // ★CC-VATROW-20261106：增值税行填入三币数值(=未税卖价×税率) ★CC-VAT8-20261115：默认 8.00、可改、两位小数
+      ccSumRow(ccT('totalPriceSub'), 'cc_v_sub') +
+      ccSumRow(ccT('vat') + '：<b id="cc_vat" class="cc-vat-ro">' + Number((CC_DATA.demand && CC_DATA.demand.vatRate) || 0).toFixed(2) + '</b> %', 'cc_v_vat') + // ★CC-VATROW-20261106：增值税行填入三币数值(=未税卖价×税率) ★CC-VAT8-20261115：默认 8.00、可改、两位小数
       ccSumRow('🧾 ' + ccT('priceVat'), 'cc_v_pvat', 'cc-big') +
       ccSumRow(ccT('perM2'), 'cc_v_m2') +
       (CC_DATA.demand.specs || []).map(function(sp, i){
@@ -72190,7 +72199,7 @@ function submitAuth() {
     var mgmtBase = baseCost + aggSelf;
     var mgmtAmt = mgmtBase * mgmtPct / 100;   // ★CC-MGMT-BASE：#5 管理费用 = 新基数 × 输入比例
     var total = baseCost + mgmtAmt;            // ★骨料客户自供，绝不加入总成本/报价
-    var margin = Number(CC_DATA.margin) || 0, vat = Number(CC_DATA.vat) || 0;
+    var margin = Number(CC_DATA.margin) || 0, vat = Number((CC_DATA.demand && CC_DATA.demand.vatRate) || CC_DATA.vat) || 0; CC_DATA.vat = vat;
     // ★CC-MARKUP-20261106：加价口径——未税卖价 = 总成本/(1-利润率)，利润 = 未税卖价 - 总成本
     var mF = 1 - margin / 100;
     var pNoVat = mF > 0 ? total / mF : 0;
@@ -72564,6 +72573,7 @@ function submitAuth() {
     set('cc_v_mgmt', mgmtAmt); // ★CC-MGMT-BASE：#5 右侧数值 = 管理费计算基数 × 输入比例
     set('cc_v_depr', deprTotal); // ★CC-DEPR-20261105：#6 项目期间设备折旧
     set('cc_v_total', total); set('cc_v_profit', profit); set('cc_v_vat', vatAmt); set('cc_v_pnovat', pNoVat); set('cc_v_pvat', pVat);
+    set('cc_v_sub', (typeof ccFootState === 'function') ? ccFootState().base : 0); setPlain('cc_vat', Number((CC_DATA.demand && CC_DATA.demand.vatRate) || 0).toFixed(2));
     set('cc_v_m2', area > 0 ? pVat / area : 0, ccT('unitM2')); // ★CC-PERBLOCK：每㎡价带 /㎡
     // ★CC-SUMHEAD-20261104：汇总表 RMB/USD 列按汇率自动换算
     var sumVals = {
@@ -72571,7 +72581,7 @@ function submitAuth() {
       // ★CC-MGMT-BASE-20261109：骨料成本 / 其他成本 / 管理费计算基数的 RMB(蓝)、USD(红) 三色换算
       cc_v_agg_cost: aggSelf, cc_v_other_cost: baseCost, cc_v_mgmt_base: mgmtBase,
       cc_v_mgmt: mgmtAmt, cc_v_depr: deprTotal, cc_v_total: total, cc_v_profit: profit,
-      cc_v_pnovat: pNoVat, cc_v_vat: vatAmt, cc_v_pvat: pVat, cc_v_m2: (area > 0 ? pVat / area : 0)
+      cc_v_sub: (typeof ccFootState === 'function') ? ccFootState().base : 0, cc_v_pnovat: pNoVat, cc_v_vat: vatAmt, cc_v_pvat: pVat, cc_v_m2: (area > 0 ? pVat / area : 0)
     };
     var fx2 = ccFx();
     var num2 = function(v){ return Math.abs(v) >= 100 ? ccNum(v) : (Math.round(v * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }); };
@@ -72735,7 +72745,6 @@ function submitAuth() {
         layPrev2 = !!layRow && Number(layRow.layers) === 2;
       }
       if(el.id === 'cc_margin'){ CC_DATA.margin = ccParseVnd(el.value); }
-      else if(el.id === 'cc_vat'){ CC_DATA.vat = ccRate2(el.value); }   // ★CC-VAT8-20261115：最多 2 位小数
       else if(g){
         var v;
         if(f === 'n' || f === 'rL' || f === 'rW' || f === 'rL2' || f === 'rW2' || f === 'solid'){ v = el.value; }
@@ -72827,7 +72836,7 @@ function submitAuth() {
     })();
     // ★CC-MARKUP-20261106：利润率/增值税率输入框单独直绑（原依赖 host.oninput 但无 data-f 提前 return，是死代码）——输入即重算
     (function(){
-      ['cc_margin', 'cc_vat'].forEach(function(id){
+      ['cc_margin'].forEach(function(id){
         var el = document.getElementById(id);
         if(!el) return;
         el.disabled = false;
@@ -72838,15 +72847,6 @@ function submitAuth() {
           else CC_DATA.vat = ccRate2(this.value);   // ★CC-VAT8-20261115：增值税率最多 2 位小数
           ccRecalc(); ccScheduleSave();
         });
-        /* ★CC-VAT8-20261115：失焦把 VAT 税率规整成两位小数显示（8 → 8.00，8.5 → 8.50） */
-        if(id === 'cc_vat'){
-          el.addEventListener('blur', function(){
-            if(!CC_DATA) return;
-            CC_DATA.vat = ccRate2(this.value);
-            this.value = ccRate2(CC_DATA.vat).toFixed(2);
-            ccRecalc(); ccScheduleSave();
-          });
-        }
       });
     })();
     // ★CC-FOOTFEE-20261114：表尾「运输费用 / 安装费用 / 增值税税率」输入框直绑（输入即算、失焦格式化；数据存 CC_DATA.demand）
@@ -72890,11 +72890,11 @@ function submitAuth() {
         rt.addEventListener('focus', function(){ this.value = String(ccRate2(d.vatRate)); try{ this.select(); }catch(e){} });
         rt.addEventListener('input', function(){
           /* ★CC-VAT8-20261115：输入过程不重写输入框内容（否则打不出「8.」），只把值收成最多 2 位小数 */
-          d.vatRate = ccRate2(this.value);
+          d.vatRate = ccRate2(this.value); if(CC_DATA) CC_DATA.vat = d.vatRate;
           ccGridRefreshComputed(); ccScheduleSave();
         });
         rt.addEventListener('blur', function(){
-          d.vatRate = ccRate2(this.value);
+          d.vatRate = ccRate2(this.value); if(CC_DATA) CC_DATA.vat = d.vatRate;
           this.value = Number(d.vatRate).toFixed(2);   // 失焦规整为两位小数（8.00 / 8.50 / 8.25）
           ccGridRefreshComputed(); ccScheduleSave();
         });
