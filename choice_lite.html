@@ -7754,9 +7754,22 @@ var WL_FLOW_IMG = {
       }
       /* ★ 若该项目正在与服务器同步（打开项目 / 409 自动恢复），先不推送：
          同步会合并服务器完整数据，完成后的重渲染会自动推送，避免用同步前的旧快照触发 409。 */
-      try{ if(window.__PROD_SYNC_INFLIGHT && window.__PROD_SYNC_INFLIGHT[f.id]) return Promise.resolve(); }catch(_){}
-      /* ★ 首次同步完成前不推送：保证本地已合并服务器完整数据，避免用旧快照发出 409 请求。 */
-      try{ if(!(window.__PROD_SYNCED && window.__PROD_SYNCED[f.id])) return Promise.resolve(); }catch(_){}
+      /* ★PROD-PUSHQ-20261204（用户 2026-12-04 报「刚录入的生成数据看不到、其他人也看不到」）：
+         旧实现这两个门禁是【直接 return 丢弃】这次保存 —— 只要同步还没跑完（打开项目瞬间、刷新后
+         还原视图、网络慢），用户明明看到"已保存"，数据却永远没上过服务器。
+         现在改为【排队补发】：同步一结束立刻把这次保存推上去，绝不静默丢弃。 */
+      try{
+        var _busy = (window.__PROD_SYNC_INFLIGHT && window.__PROD_SYNC_INFLIGHT[f.id]) ||
+                    !(window.__PROD_SYNCED && window.__PROD_SYNCED[f.id]);
+        if(_busy){
+          if(!window.__PROD_PUSH_QUEUE) window.__PROD_PUSH_QUEUE = {};
+          window.__PROD_PUSH_QUEUE[f.id] = true;
+          try{ console.warn('[prod_pushToServer] 同步中/未完成 → 本次保存已排队，同步结束后补发 id=' + f.id); }catch(_){}
+          try{ window.__PROD_LAST_PUSH = { id:f.id, at:Date.now(), result:'queued' }; }catch(_){}
+          return Promise.resolve();
+        }
+      }catch(_){}
+      try{ if(window.__PROD_PUSH_QUEUE && window.__PROD_PUSH_QUEUE[f.id]) delete window.__PROD_PUSH_QUEUE[f.id]; }catch(_){}
       try {
         var _p = fetch('/api/prod-factory/'+encodeURIComponent(f.id), { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ requester:me, data:f }) });
         /* 上传失败时至少给一次可见提示（原先完全静默，用户会以为"保存了"，但服务端其实没收到） */
@@ -7782,6 +7795,20 @@ var WL_FLOW_IMG = {
                   } else if(typeof prod_renderTabs==='function' && typeof PROD_ACTIVE_TAB!=='undefined' && PROD_ACTIVE_TAB){
                     var _prodList = document.getElementById('prod-list');
                     if(!_prodList || _prodList.style.display === 'none') prod_renderTabs(PROD_ACTIVE_TAB);
+                  }
+                }catch(_){}
+                /* ★PROD-STALE-REPUSH-20261204：服务端判"回退"时会保留自己的版本，
+                   并集合并后本地新增（比如今天刚录的产出）只在本地存在，**从未上过服务器**
+                   → 别的用户永远看不到。这里把合并后的版本补推一次（仅一次，避免乒乓）。 */
+                try{
+                  if(!window.__PROD_STALE_REPUSH) window.__PROD_STALE_REPUSH = {};
+                  if(!window.__PROD_STALE_REPUSH[f.id]){
+                    window.__PROD_STALE_REPUSH[f.id] = true;
+                    setTimeout(function(){
+                      try{ delete window.__PROD_STALE_REPUSH[f.id]; }catch(_){}
+                      var _mm = (typeof PROD_MEM!=='undefined' && PROD_MEM[f.id]) || null;
+                      if(_mm && _mm.id){ try{ prod_pushToServer(_mm); }catch(_){} }
+                    }, 1500);
                   }
                 }catch(_){}
               }
@@ -7823,6 +7850,21 @@ var WL_FLOW_IMG = {
           return r;
         }, function(e){ prod_serverWarn(e && (e.message||'network')); });
       } catch(e){ return Promise.resolve(); }
+    }
+    /* ★PROD-PUSHQ-20261204：把「同步期间被排队」的保存补发出去。
+       同步结束（prod_syncFromServer 收尾）时调用；也可手动 prod_flushPushQueue() 全量补发。 */
+    function prod_flushPushQueue(id){
+      try{
+        if(!window.__PROD_PUSH_QUEUE) return;
+        var pids = id ? [id] : Object.keys(window.__PROD_PUSH_QUEUE);
+        pids.forEach(function(pid){
+          if(!window.__PROD_PUSH_QUEUE[pid]) return;
+          delete window.__PROD_PUSH_QUEUE[pid];
+          var ff = (typeof PROD_MEM!=='undefined' && PROD_MEM[pid]) || null;
+          if(!ff){ try{ ff = JSON.parse(localStorage.getItem(PROD_LS+pid)); }catch(e){ ff = null; } }
+          if(ff && ff.id){ try{ prod_pushToServer(ff); }catch(_){} }
+        });
+      }catch(_){}
     }
     function prod_serverWarn(why){
       try{ console.warn('[prod_pushToServer] 保存到服务器失败：', why); }catch(_){}
@@ -8039,7 +8081,13 @@ var WL_FLOW_IMG = {
           }
         })
         .catch(function(){})
-        .then(function(){ try{ if(window.__PROD_SYNC_INFLIGHT) delete window.__PROD_SYNC_INFLIGHT[id]; }catch(_){} try{ if(!window.__PROD_SYNCED) window.__PROD_SYNCED = {}; window.__PROD_SYNCED[id] = true; }catch(_){} if(cb) cb(); });
+        .then(function(){
+          try{ if(window.__PROD_SYNC_INFLIGHT) delete window.__PROD_SYNC_INFLIGHT[id]; }catch(_){}
+          try{ if(!window.__PROD_SYNCED) window.__PROD_SYNCED = {}; window.__PROD_SYNCED[id] = true; }catch(_){}
+          /* ★PROD-PUSHQ-20261204：同步结束后立刻补发「同步期间被排队」的保存 */
+          try{ prod_flushPushQueue(id); }catch(_){}
+          if(cb) cb();
+        });
     }
     /* ===== ★ 本地缓存缺 installation 时自动从服务器回填 =====
        背景：prod_get() 只读 localStorage，而 localStorage 按 origin 隔离：
@@ -15001,7 +15049,17 @@ var WL_FLOW_IMG = {
       var ymd = prod_ymd(d);
       var start = prod_startProdYmd(f);
       // ★PROD-DATE-RANGE-20261019：只能保存 [开始生产日期, 今天] 范围内的日期，未来日期拒绝保存
-      if(ymd < start || ymd > prod_today()){ return; }
+      /* ★PROD-SAVE-LOUD-20261204：这里以前是 `return;` —— 用户点了"保存当日生产"，
+         界面什么都不发生、也没有任何提示，看起来像"保存成功"，实际一个字节都没存
+         （用户 2026-12-04 报的「刚录入的生产数据看不到、甚至空白、其他人也看不到」就是这条静默黑洞之一）。
+         现在改为明确提示被拒绝的原因。 */
+      if(ymd < start || ymd > prod_today()){
+        try{ console.warn('[prod_saveProduction] 日期越界已拒绝：date=' + d + ' start=' + start + ' today=' + prod_today()); }catch(_){}
+        try{ prod_toast(i18nTip('未保存：填报日期必须在「开始生产日期」和今天之间（' + ymdToDmy(start) + ' ~ ' + ymdToDmy(prod_today()) + '）',
+          'Not saved: the date must be between the production start date and today (' + ymdToDmy(start) + ' ~ ' + ymdToDmy(prod_today()) + ').',
+          'Chưa lưu: ngày phải nằm giữa ngày bắt đầu sản xuất và hôm nay (' + ymdToDmy(start) + ' ~ ' + ymdToDmy(prod_today()) + ').')); }catch(_){}
+        return;
+      }
       var rec = {
         date: d,
         holiday: prod_val('pe_holiday')||'no',
@@ -15038,6 +15096,17 @@ var WL_FLOW_IMG = {
       prod_saveProdPhotosToKv(f);
       prod_recomputeFinished(f);
       prod_save(f);
+      /* ★PROD-SAVE-LOUD-20261204：把"到底存了什么"明确告诉用户。
+         只点了猪舍胶囊、没点规格胶囊时，旧实现照样弹「已保存」，
+         但历史产出整行都是 0，用户根本看不出"其实一片都没录进去"（2026-12-04 报障的直接观感）。 */
+      var _nSpec = 0, _nQty = 0;
+      try{
+        for(var _l in rec.lines){ if(!rec.lines.hasOwnProperty(_l)) continue;
+          var _q = (rec.lines[_l] && rec.lines[_l].qty) || {};
+          for(var _s in _q){ if(_q.hasOwnProperty(_s)){ _nSpec++; _nQty += (+_q[_s]||0); } }
+        }
+      }catch(e){}
+      try{ window.__PROD_LAST_SAVE = { date:d, specs:_nSpec, qty:_nQty, at:Date.now() }; }catch(e){}
       PROD_PE_DRAFT = prod_dailyDraftFor(d);
       /* ★PE-ALWAYS-EDIT-20261110（用户 2026-11-10 要求恢复旧样子）：
          原来保存后强制回只读 → 猪舍胶囊又消失，用户以为功能坏了。
@@ -15045,7 +15114,16 @@ var WL_FLOW_IMG = {
          需要纯浏览时双击卡片空白处即可收起为只读（prod_dailyExitEditMode）。 */
       PROD_PE_EDIT_MODE = true;
       prod_renderTab('E');
-      prod_toast(pt('toast_prod_saved'));
+      if(_nQty <= 0){
+        prod_toast(i18nTip('已保存 ' + d + '，但产量是 0 片：请先点「猪舍胶囊」，再点「规格胶囊」，然后填数量',
+          'Saved ' + d + ' but the output is 0 pcs: click a house chip, then a spec chip, then enter the quantity.',
+          'Đã lưu ' + d + ' nhưng sản lượng là 0 tấm: bấm chuồng, rồi bấm quy cách, rồi nhập số lượng.'));
+      } else {
+        prod_toast((pt('toast_prod_saved') || '已保存') + ' · ' + d + ' · '
+          + i18nTip(_nSpec + ' 个规格 ' + prod_fmtNum(_nQty) + ' 片',
+                    _nSpec + ' spec(s) · ' + prod_fmtNum(_nQty) + ' pcs',
+                    _nSpec + ' quy cách · ' + prod_fmtNum(_nQty) + ' tấm'));
+      }
     }
     function prod_recomputeFinished(f){
       var old = f.finished||{}; var fn = {};
@@ -15093,7 +15171,11 @@ var WL_FLOW_IMG = {
          推送到服务端：一旦开始生产日期(prepEnd/planStart)变动，用户已录入的产出就会被永久删除。
          这里改为只「不显示」早于开始日期的记录，绝不删除、绝不保存，数据始终留在库里。 */
       var start = prod_startProdYmd(f);
-      var dates = prod_sortDateKeys(Object.keys(f.production||{}).filter(function(d){ return dmyToYmd(d) >= start; }), true);
+      var _allProdKeys = Object.keys(f.production||{});
+      var dates = prod_sortDateKeys(_allProdKeys.filter(function(d){ return dmyToYmd(d) >= start; }), true);
+      /* ★PROD-SAVE-LOUD-20261204：数据在库里、只是被「开始生产日期」过滤掉了 —— 必须说明，
+         否则用户看到的就是一张空白表（"我录的数据哪去了？"）。 */
+      var _hiddenByStart = _allProdKeys.length - dates.length;
       /* 先算每行与总计，便于“隐藏 0 值列” */
       var rows = dates.map(function(d){
         var rec=f.production[d]; var per={}; var dayTotal=0;
@@ -15117,7 +15199,15 @@ var WL_FLOW_IMG = {
         h += '<th class="pe-vth" title="'+tip+'">'+sh+'</th>';
       });
       h += '<th class="pe-col-total">'+pt('thr_total_pcs')+'</th><th class="pe-col-photo">'+pt('prod_lbl_photos')+'</th><th class="pe-col-act">'+pt('op_actions')+'</th></tr></thead><tbody>';
-      if(!rows.length){ h += '<tr><td colspan="'+(disp.length+9)+'">—</td></tr>'; }
+      if(!rows.length){
+        var _emptyTxt = '—';
+        if(_hiddenByStart > 0){
+          _emptyTxt = i18nTip('库里已有 ' + _hiddenByStart + ' 天的产出记录，但都早于「开始生产日期」(' + ymdToDmy(start) + ')，因此不在本表显示（数据没有丢）',
+            _hiddenByStart + ' day(s) of output exist but are earlier than the production start date (' + ymdToDmy(start) + '), so they are hidden here (data is not lost).',
+            'Có ' + _hiddenByStart + ' ngày sản lượng nhưng sớm hơn ngày bắt đầu sản xuất (' + ymdToDmy(start) + ') nên không hiển thị ở đây (dữ liệu không mất).');
+        }
+        h += '<tr><td colspan="'+(disp.length+9)+'">'+prod_esc(_emptyTxt)+'</td></tr>';
+      }
       rows.forEach(function(r, idx){
         var d=r.d, rec=r.rec, per=r.per;
         var recName = rec.recorder || ((typeof prod_loginUser==='function') ? prod_loginUser() : '');

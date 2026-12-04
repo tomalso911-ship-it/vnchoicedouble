@@ -8013,6 +8013,31 @@ def _merge_date_map(base, other):
     return res
 
 
+# ★PROD-REVIVE-20261204：删除墓碑（productionDeleted / workersDeleted 等）只认带时间戳、
+# 且 7 天内的。历史客户端把墓碑写成 1（无时间戳），这种永久墓碑会让某一天的数据【永远】
+# 被并集合并删掉 —— 用户重新录入 → 其它设备/标签页一推送又被删 → 所有人都看不到
+# （2026-12-04 用户报障「刚录入的每日生产数据看不到、甚至空白、其他用户也没看到」的根因之一）。
+_PROD_TOMB_TTL_MS = 7 * 24 * 3600 * 1000
+
+
+def _tomb_honored(v):
+    try:
+        ts = float(v or 0)
+    except Exception:
+        return False
+    if ts <= 1000000000000:      # 无时间戳的旧格式墓碑 → 视为已过期，不再删数据
+        return False
+    return (time.time() * 1000 - ts) <= _PROD_TOMB_TTL_MS
+
+
+def _tomb_prune(m):
+    """去掉无效/过期墓碑，返回 (清理后的字典, 是否有变化)。"""
+    if not isinstance(m, dict):
+        return m, False
+    keep = {k: v for k, v in m.items() if _tomb_honored(v)}
+    return keep, (len(keep) != len(m))
+
+
 def _merge_factory_keep_install(payload, existing):
     """回退闸合并：以服务器现有完整数据(existing)为基底，保留用户本次的安装编辑(installation)，
     其余字段(出库/物料/设备等)一律采用服务器更完整的版本，从而避免“本地旧快照覆盖服务器新数据”，
@@ -8036,7 +8061,7 @@ def _merge_factory_keep_install(payload, existing):
                 t = side.get(key + "Deleted") if isinstance(side, dict) else None
                 if isinstance(t, dict):
                     for dk, dv in t.items():
-                        if dv:
+                        if _tomb_honored(dv):
                             tomb[dk] = 1
             for dk in tomb:
                 merged_map.pop(dk, None)
@@ -8154,6 +8179,18 @@ def api_prod_factory_put(pid):
     if payload is None:
         return jsonify({"ok": False, "msg": "empty data"}), 400
     _normalize_out_daily(payload)
+    # ★PROD-REVIVE-20261204：无条件清掉「旧格式(值=1)/已过期」的删除墓碑。
+    #   这类永久墓碑会让某一天的数据被反复删除、永远录不回来（用户 2026-12-04 报障根因）。
+    try:
+        for _tk in ("productionDeleted", "workersDeleted"):
+            _tv, _tch = _tomb_prune(payload.get(_tk))
+            if _tch:
+                if _tv:
+                    payload[_tk] = _tv
+                else:
+                    payload.pop(_tk, None)
+    except Exception:
+        pass
     try:
         blob = json.dumps(payload, ensure_ascii=False)
     except Exception:
@@ -8172,9 +8209,16 @@ def api_prod_factory_put(pid):
             for _key in ("production", "workers"):
                 _merged = _merge_date_map(payload.get(_key), _pre.get(_key))
                 _tomb = payload.get(_key + "Deleted")
+                # ★PROD-REVIVE-20261204：只认带时间戳的新墓碑；旧的无时间戳墓碑（值=1）直接清掉，
+                # 否则每隔一段时间就又会把用户重新录入的那一天删掉。
                 if isinstance(_tomb, dict):
+                    _tomb_clean, _tomb_changed = _tomb_prune(_tomb)
+                    if _tomb_changed:
+                        payload[_key + "Deleted"] = _tomb_clean
+                        _tomb = _tomb_clean
+                        _dirty = True
                     for _dk, _dv in _tomb.items():
-                        if _dv:
+                        if _tomb_honored(_dv):
                             _merged.pop(_dk, None)
                 if _merged and _merged != payload.get(_key):
                     payload[_key] = _merged
@@ -8246,6 +8290,12 @@ def api_prod_factory_put(pid):
                     except Exception:
                         payload = existing
                     print(f"[prod_factory PUT {pid}] stale-merge(keep install edit, backfill server): {reject_reason}, requester={me}")
+                    # ★PROD-REVIVE-20261204：合并后的 payload 必须重新序列化，否则落库的还是
+                    # 合并前的旧 blob（合并结果被静静丢掉，用户"刚录入"的那几条永远上不去）。
+                    try:
+                        blob = json.dumps(payload, ensure_ascii=False)
+                    except Exception:
+                        pass
                     # 继续往下保存合并后的 payload
                 else:
                     # ★ 真正的旧快照回退：保留服务器更完整的版本，原样回传前端合并，不丢任何数据。
