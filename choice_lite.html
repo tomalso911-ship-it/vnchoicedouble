@@ -5038,7 +5038,7 @@ window.lib_switchTab = window.lib_switchTab || function (k) {
     }
     function wl_open(id){
       /* ★PERM-V2-WHOLE-20261019：整个项目=隐藏 → 禁止进入 */
-      try{ if (window._projWholeVisible && !window._projWholeVisible(id)){ alert('无权限查看该项目 / No permission'); return; } }catch(e){}
+      try{ if (window._projWholeVisible && !window._projWholeVisible(id)){ alert(i18nTip('无权限查看该项目','No permission to view this project','Không có quyền xem dự án này')); return; } }catch(e){}
       var list = (typeof globalWonData !== 'undefined' && globalWonData) ? globalWonData : [];
       var p = list.find(function(x){ return String(x.id||'') === String(id||''); });
       if(!p) return;
@@ -7709,7 +7709,9 @@ var WL_FLOW_IMG = {
       try{ console.warn('[prod_save] localStorage 写入失败，本会话数据仅保存在内存/服务器：', e && (e.name||e.message)); }catch(_){}
       if(PROD_LS_WARNED) return;
       PROD_LS_WARNED = true;
-      try{ prod_toast('本地缓存写入失败（可能处于无痕模式或存储已满）：数据已保存到服务器，刷新后会重新拉取'); }catch(_){}
+      try{ prod_toast(i18nTip('本地缓存写入失败（可能处于无痕模式或存储已满）：数据已保存到服务器，刷新后会重新拉取',
+        'Local cache write failed (private mode or storage full). Data has been saved to the server and will be re-fetched after refresh.',
+        'Ghi bộ nhớ đệm cục bộ thất bại (chế độ ẩn danh hoặc bộ nhớ đầy). Dữ liệu đã được lưu lên máy chủ, tải lại trang sẽ lấy lại.')); }catch(_){}
     }
     /* 统计工厂数据的"信息量"：用于阻止「空壳」覆盖服务器上的真实数据。
        背景：清站点数据/换 origin 后 localStorage 为空 → prod_get 返回空壳 →
@@ -7745,7 +7747,9 @@ var WL_FLOW_IMG = {
       /* ★ 安全闸：空壳绝不覆盖服务器。避免"清缓存/换 origin 后空壳把服务端真实数据清空"。 */
       if(prod_factoryWeight(f) === 0){
         try{ console.warn('[prod_pushToServer] 本地工厂为空，已阻止覆盖服务器数据（防止误清空）'); }catch(_){}
-        try{ prod_toast('检测到本地数据为空，已自动保护：不会覆盖服务器上的数据'); }catch(_){}
+        try{ prod_toast(i18nTip('检测到本地数据为空，已自动保护：不会覆盖服务器上的数据',
+          'Local data is empty — protected: the server data will NOT be overwritten.',
+          'Dữ liệu cục bộ đang trống — đã bảo vệ: sẽ KHÔNG ghi đè dữ liệu trên máy chủ.')); }catch(_){}
         return Promise.resolve();
       }
       /* ★ 若该项目正在与服务器同步（打开项目 / 409 自动恢复），先不推送：
@@ -7787,7 +7791,9 @@ var WL_FLOW_IMG = {
           if(r && !r.ok){
             if(r.status === 409){
               try{ console.warn('[prod_pushToServer] 409: 本地数据比服务器旧，已阻止覆盖，正在自动同步服务器数据'); }catch(_){}
-              try{ prod_toast('服务器已有更新的完整数据，正在自动同步…'); }catch(_){}
+              try{ prod_toast(i18nTip('服务器已有更新的完整数据，正在自动同步…',
+                'The server has newer complete data — syncing automatically…',
+                'Máy chủ đã có dữ liệu mới và đầy đủ hơn — đang tự động đồng bộ…')); }catch(_){}
               /* ★ 自动恢复：以服务器为准重新同步一次，避免本地一直停留在旧快照、反复收到 409。
                  服务器数据更完整，合并会保留本地独有记录（如刚录入的小组/猪舍），不会丢本地新增。 */
               try{
@@ -7822,7 +7828,9 @@ var WL_FLOW_IMG = {
       try{ console.warn('[prod_pushToServer] 保存到服务器失败：', why); }catch(_){}
       if(PROD_SRV_WARNED) return;
       PROD_SRV_WARNED = true;
-      try{ prod_toast('保存到服务器失败（' + why + '）：数据暂存在本机，请检查网络后重新进入页面'); }catch(_){}
+      try{ prod_toast(i18nTip('保存到服务器失败（' + why + '）：数据暂存在本机，请检查网络后重新进入页面',
+        'Failed to save to the server (' + why + '). Data is kept on this device — check the network and reopen the page.',
+        'Lưu lên máy chủ thất bại (' + why + '). Dữ liệu đang lưu tạm trên máy này — kiểm tra mạng rồi mở lại trang.')); }catch(_){}
     }
     /* 深合并：服务端为基，但本地已有的值优先保留（数组按 JSON 并集去重，叶子节点本地非空则用本地）。
        用于「安装」等本地独有字段，避免服务端旧快照把本地刚录入的数据覆盖清空。 */
@@ -7914,23 +7922,58 @@ var WL_FLOW_IMG = {
          删除墓碑：任一端删除过的日期不会被并集复活（见 prod_delProductionRow）。 */
       ['production','workers'].forEach(function(k){
         var delKey = (k==='production') ? 'productionDeleted' : 'workersDeleted';
-        function mergeDateMap(baseM, otherM, tomb){
+        /* ★PROD-REVIVE-20261204（根因修复，勿回退）：
+           旧实现里墓碑只要存在就无条件删除该日期，而且墓碑值写死 1、永不过期 →
+           「某天被删过一次」= 这天以后【永远】录不回来：
+             录入 → prod_save → 下次打开项目合并时被墓碑删掉 → 再推回服务器（production 变空），
+           所有用户打开都看不到（用户在 2026-12-04 报的「刚录入的生产数据看不到/空白」）。
+           现在的规则：
+             ① 旧存档的墓碑值 1（无时间戳）视为已过期，不再执行删除，并从存档里清掉；
+             ② 新墓碑带时间戳，且只在 7 天内有效（只为压制删除前的旧副本复活）；
+             ③ 两侧都存在该日期 = 用户已经重新录入 → 保留数据并丢掉墓碑；
+             ④ 记录所在那一侧的 __savedAt 晚于墓碑时间 = 重新录入 → 同样保留并丢墓碑。 */
+        var TOMB_TTL = 7 * 24 * 3600 * 1000, TOMB_NOW = Date.now();
+        var lTs = Number(localF && localF.__savedAt) || 0;
+        var sTs = Number(serverF && serverF.__savedAt) || 0;
+        var lM = (localF && localF[k] && typeof localF[k]==='object') ? localF[k] : {};
+        var sM = (serverF && serverF[k] && typeof serverF[k]==='object') ? serverF[k] : {};
+        var tomb = {};
+        [localF, serverF].forEach(function(side){
+          var t = (side && side[delKey]) || {};
+          for(var dk in t){
+            if(!t.hasOwnProperty(dk) || !t[dk]) continue;
+            var tv = Number(t[dk]);
+            if(!(tv > 1000000000000)) continue;          /* ① 无时间戳的旧墓碑：过期，忽略 */
+            if(TOMB_NOW - tv > TOMB_TTL) continue;        /* ② 超期墓碑：忽略 */
+            tomb[dk] = tv;
+          }
+        });
+        function mergeDateMap(baseM, otherM, tombMap){
           var res = (baseM && typeof baseM==='object') ? JSON.parse(JSON.stringify(baseM)) : {};
           var om = (otherM && typeof otherM==='object') ? otherM : {};
           for(var dk in om){ if(!om.hasOwnProperty(dk)) continue;
             if(!(dk in res) || res[dk]==null) res[dk]=om[dk];
           }
-          if(tomb){ for(var tk in tomb){ if(tomb.hasOwnProperty(tk) && tomb[tk]) delete res[tk]; } }
+          if(tombMap){ for(var tk in tombMap){ if(!tombMap.hasOwnProperty(tk)) continue;
+            /* ③ 两侧都有 = 重新录入，保留 */
+            if(lM[tk] && sM[tk]) continue;
+            /* ④ 记录来自比墓碑更新的一次保存 = 重新录入，保留 */
+            var recTs = Math.max(lM[tk] ? lTs : 0, sM[tk] ? sTs : 0);
+            if(recTs > tombMap[tk]) continue;
+            delete res[tk];
+          } }
           return res;
         }
-        var tomb = {};
-        [localF, serverF].forEach(function(side){
-          var t = (side && side[delKey]) || {};
-          for(var dk in t){ if(t.hasOwnProperty(dk) && t[dk]) tomb[dk]=1; }
-        });
         var mergedMap = mergeDateMap(out[k], localF[k], tomb);
         if(Object.keys(mergedMap).length || out[k] || localF[k]) out[k] = mergedMap;
-        if(Object.keys(tomb).length) out[delKey] = tomb;
+        /* 只保留仍然有效（且没有被重新录入推翻）的墓碑；旧的无时间戳墓碑在这里被清掉 */
+        var outTomb = {};
+        for(var tk2 in tomb){ if(!tomb.hasOwnProperty(tk2)) continue;
+          if(mergedMap[tk2]) continue;                      /* 数据还在 = 墓碑作废 */
+          outTomb[tk2] = tomb[tk2];
+        }
+        if(Object.keys(outTomb).length) out[delKey] = outTomb;
+        else if(out[delKey]){ try{ delete out[delKey]; }catch(e){} }
       });
       return prod_normalizeDates(out);
     }
@@ -8097,7 +8140,7 @@ var WL_FLOW_IMG = {
     // 一次性把本浏览器全部现场工厂数据 + 材料规格上传到服务端（数据所有者/管理员手动兜底用）
     function prod_syncAllToServer(){
       var me = (typeof authUser!=='undefined' && authUser && authUser.username) ? authUser.username : '';
-      if(!me){ prod_toast('未登录'); return; }
+      if(!me){ prod_toast(i18nTip('未登录','Not logged in','Chưa đăng nhập')); return; }
       if(!confirm(pt('sync_all_confirm')||'将把本浏览器内所有现场工厂数据与材料规格上传到服务器，供全体用户共享。确定吗？')) return;
       var n = 0;
       for(var i=0;i<localStorage.length;i++){
@@ -8116,8 +8159,8 @@ var WL_FLOW_IMG = {
     function prod_protectMe(){ return (typeof authUser!=='undefined' && authUser && authUser.username) ? authUser.username : ''; }
     function prod_protectOpen(){
       var pid = prod_protectPid(), me = prod_protectMe();
-      if(!pid){ prod_toast('请先打开一个项目'); return; }
-      if(!me){ prod_toast('未登录'); return; }
+      if(!pid){ prod_toast(i18nTip('请先打开一个项目','Please open a project first','Vui lòng mở một dự án trước')); return; }
+      if(!me){ prod_toast(i18nTip('未登录','Not logged in','Chưa đăng nhập')); return; }
       var old = document.getElementById('prodProtectModal');
       if(old && old.parentNode) old.parentNode.removeChild(old);
       var ov = document.createElement('div');
@@ -8173,25 +8216,27 @@ var WL_FLOW_IMG = {
       var me = prod_protectMe();
       fetch('/api/db-backup-now', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({requester:me})})
         .then(function(r){ return r.ok ? r.json() : null; })
-        .then(function(d){ prod_toast(d && d.ok ? ('已备份整库：'+d.file) : '备份失败'); })
-        .catch(function(){ prod_toast('备份失败（网络错误）'); });
+        .then(function(d){ prod_toast(d && d.ok ? (i18nTip('已备份整库：','Full database backed up: ','Đã sao lưu toàn bộ CSDL: ')+d.file) : i18nTip('备份失败','Backup failed','Sao lưu thất bại')); })
+        .catch(function(){ prod_toast(i18nTip('备份失败（网络错误）','Backup failed (network error)','Sao lưu thất bại (lỗi mạng)')); });
     }
     function prod_protectRestore(hid){
       var pid = prod_protectPid(), me = prod_protectMe();
-      if(!confirm('确定把该项目回滚到版本 #'+hid+' 吗？\n当前版本会自动存一份，之后还能再回滚。')) return;
+      if(!confirm(i18nTip('确定把该项目回滚到版本 #'+hid+' 吗？\n当前版本会自动存一份，之后还能再回滚。',
+        'Roll this project back to version #'+hid+'?\nThe current version is saved automatically and can be restored again.',
+        'Khôi phục dự án này về phiên bản #'+hid+'?\nPhiên bản hiện tại sẽ được tự động lưu lại để có thể khôi phục lại.'))) return;
       fetch('/api/prod-factory/'+encodeURIComponent(pid)+'/restore', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({requester:me, historyId:hid})})
         .then(function(r){ return r.ok ? r.json() : r.json().catch(function(){return null;}); })
         .then(function(d){
           if(d && d.ok){
             try{ localStorage.removeItem(PROD_LS+pid); }catch(e){}
             try{ if(typeof PROD_MEM!=='undefined') delete PROD_MEM[pid]; }catch(e){}
-            prod_toast('已回滚到版本 #'+hid+'，正在刷新…');
+            prod_toast(i18nTip('已回滚到版本 #'+hid+'，正在刷新…','Rolled back to version #'+hid+', reloading…','Đã khôi phục về phiên bản #'+hid+', đang tải lại…'));
             setTimeout(function(){ location.reload(); }, 700);
           } else {
-            prod_toast((d && d.msg) ? d.msg : '回滚失败');
+            prod_toast((d && d.msg) ? d.msg : i18nTip('回滚失败','Rollback failed','Khôi phục thất bại'));
           }
         })
-        .catch(function(){ prod_toast('回滚失败（网络错误）'); });
+        .catch(function(){ prod_toast(i18nTip('回滚失败（网络错误）','Rollback failed (network error)','Khôi phục thất bại (lỗi mạng)')); });
     }
     function prod_fld(label,id,val,cls){ return '<div class="prod-field'+(cls?' '+cls:'')+'"><label>'+label+'</label><input id="'+id+'" value="'+prod_esc(val)+'"></div>'; }
     /* ★NUM1-20261110：人员数量允许小数点后 1 位（如 0.5 人 = 半天人工）。
@@ -13036,7 +13081,7 @@ var WL_FLOW_IMG = {
     }
     /* 规格编辑（铅笔）：保存至 localStorage，按材料名持久化 */
     function prodRcEditSpecs(idx){
-      if(prodRcRows[idx] && prodRcIsLockedMaterial(prodRcRows[idx].material)){ prod_toast('该材料规格已锁定'); return; }
+      if(prodRcRows[idx] && prodRcIsLockedMaterial(prodRcRows[idx].material)){ prod_toast(i18nTip('该材料规格已锁定','Specs of this material are locked','Quy cách của vật liệu này đã bị khóa')); return; }
       var m = prodRcRows[idx] ? prodRcRows[idx].material : PROD_RC_MATS[0];
       var cur = prodRcSpecs(m);
       var nv = window.prompt(pt('lbl_edit_spec')+' ('+m+')\n'+pt('hint_spec_lines'), cur.join('\n'));
@@ -13051,9 +13096,9 @@ var WL_FLOW_IMG = {
       prod_toast(pt('toast_spec_saved')||'规格已保存');
     }
     function prodRcEditSpecsTri(idx, btn, allowLocked, onCancel){
-      if(!prodRcRows[idx] || !prodRcRows[idx].material){ prod_toast('请先选择材料'); return; }
+      if(!prodRcRows[idx] || !prodRcRows[idx].material){ prod_toast(i18nTip('请先选择材料','Please select a material first','Vui lòng chọn vật liệu trước')); return; }
       /* allowLocked=true 由「新增规格」下拉选项传入：锁定材料也允许打开弹窗追加自定义规格，但仍不可改/删默认标准规格 */
-      if(!allowLocked && prodRcRows[idx] && prodRcIsLockedMaterial(prodRcRows[idx].material)){ prod_toast('该材料规格已锁定'); return; }
+      if(!allowLocked && prodRcRows[idx] && prodRcIsLockedMaterial(prodRcRows[idx].material)){ prod_toast(i18nTip('该材料规格已锁定','Specs of this material are locked','Quy cách của vật liệu này đã bị khóa')); return; }
       var m = prodRcRows[idx] ? prodRcRows[idx].material : PROD_RC_MATS[0];
       var all = prodRcSpecsAll(m);
       var title = pt('lbl_edit_spec') + ' (' + prodRcTr('mat', m) + ')';
@@ -13529,7 +13574,7 @@ var WL_FLOW_IMG = {
             else prod_toast(_m||'提交失败');
             prod_renderTab('D'); if(typeof loadApprovals==='function') loadApprovals();
           }
-        }).catch(function(){ prod_toast('提交失败'); });
+        }).catch(function(){ prod_toast(i18nTip('提交失败','Submit failed','Gửi thất bại')); });
       };
       // 先等服务端推送完成再发审批，确保审批人打开时数据已同步（只用一次，避免重复提交审批）
       if(saved && typeof saved.then==='function'){ saved.then(sendAppr, sendAppr); }
@@ -14970,6 +15015,22 @@ var WL_FLOW_IMG = {
       for(var n in PROD_PE_DRAFT.lines){ if(PROD_PE_DRAFT.lines.hasOwnProperty(n)){ var dl=PROD_PE_DRAFT.lines[n]; rec.lines[n]={ houses:(dl.houses||[]).slice(), qty:JSON.parse(JSON.stringify(dl.qty||{})), qtyDetail:JSON.parse(JSON.stringify(dl.qtyDetail||{})) }; } }
       f.production = f.production||{};
       f.production[d] = rec;
+      /* ★PROD-REVIVE-20261204（用户 2026-12-04：「刚录入的每日生产数据看不到、甚至空白、其他用户也没看到」）：
+         根因 = 删除墓碑 productionDeleted[日期] 是【永久】的。
+         只要某天被删过一次（误点🗑、旧版批量清理、别的设备推过墓碑），
+         prod_mergeFactory 每次打开/同步都会把这一天再删掉一次，
+         用户重新录入后一刷新就消失，推回服务器后所有人也都看不到。
+         这里在真正写入该日期数据时清掉该日期的墓碑 —— 「重新录入」必须能覆盖「历史删除」。 */
+      try{
+        if(f.productionDeleted && f.productionDeleted[d]){
+          delete f.productionDeleted[d];
+          if(!Object.keys(f.productionDeleted).length) delete f.productionDeleted;
+        }
+        if(f.workersDeleted && f.workersDeleted[d]){
+          delete f.workersDeleted[d];
+          if(!Object.keys(f.workersDeleted).length) delete f.workersDeleted;
+        }
+      }catch(e){}
       /* 同步当日生产照片到 KV */
       var _pePhotos = []; try{ _pePhotos = JSON.parse(prod_val('pe_photos')||'[]'); }catch(e){}
       f.__prodPhotos_kv = prod_normPhotoKv(f.__prodPhotos_kv || {});
@@ -15110,9 +15171,11 @@ var WL_FLOW_IMG = {
       var f=prod_get(PROD_CUR); if(!f || !f.production || !f.production[key]) return;
       prod_confirmPopover(btn, {title:pt('confirm_del_title'), msg:pt('confirm_del_msg'), ok:pt('btn_ok'), cancel:pt('btn_cancel')}, function(){
         delete f.production[key];
-        /* 删除墓碑：记录已删除的日期，避免服务端/本地另一端的旧快照在并集合并时把它复活 */
+        /* 删除墓碑：记录已删除的日期，避免服务端/本地另一端的旧快照在并集合并时把它复活。
+           ★PROD-REVIVE-20261204：墓碑必须带【时间戳】并只在短期内生效（见 prod_mergeFactory）。
+           旧写法写死 1（无时间戳）= 永久墓碑 → 这一天以后永远录不回来。 */
         f.productionDeleted = f.productionDeleted || {};
-        f.productionDeleted[key] = 1;
+        f.productionDeleted[key] = Date.now();
         prod_recomputeFinished(f);
         prod_save(f);
         prod_renderTab('E');
@@ -16356,7 +16419,9 @@ var WL_FLOW_IMG = {
       var _spYmd2 = prod_startProdYmd();
       if(_spYmd2&&dateYmd&&dateYmd<_spYmd2){
         dateYmd=_spYmd2;
-        prod_toast('操作日期不能早于排产开始日期，已自动调整为 '+ymdToDmy(_spYmd2));
+        prod_toast(i18nTip('操作日期不能早于排产开始日期，已自动调整为 '+ymdToDmy(_spYmd2),
+          'The date cannot be earlier than the scheduling start date — adjusted to '+ymdToDmy(_spYmd2),
+          'Ngày thao tác không được trước ngày bắt đầu xếp lịch — đã tự đổi thành '+ymdToDmy(_spYmd2)));
       }
       if(isOut){
         if(PROD_OP_EDIT_IDX!==null){ if(!prod_opSaveLine(PROD_OP_EDIT_IDX)) return; }
@@ -19627,9 +19692,9 @@ var PROD_EQUIP_FAULT_KB = {
       var dateYmd = dateEl ? (dmyToYmd(dateEl.value)||'') : (draft.date||'');
       var minYmd = (typeof prod_contractDateRaw==='function') ? prod_contractDateRaw() : '';
       var maxYmd = (typeof prod_today==='function') ? prod_today() : '';
-      if(!dateYmd){ prod_toast('请选择日期'); return; }
-      if(minYmd && dateYmd < minYmd){ prod_toast('日期不能早于合同签订日期'); return; }
-      if(maxYmd && dateYmd > maxYmd){ prod_toast('日期不能晚于今天'); return; }
+      if(!dateYmd){ prod_toast(i18nTip('请选择日期','Please select a date','Vui lòng chọn ngày')); return; }
+      if(minYmd && dateYmd < minYmd){ prod_toast(i18nTip('日期不能早于合同签订日期','The date cannot be earlier than the contract signing date','Ngày không được trước ngày ký hợp đồng')); return; }
+      if(maxYmd && dateYmd > maxYmd){ prod_toast(i18nTip('日期不能晚于今天','The date cannot be later than today','Ngày không được sau hôm nay')); return; }
       // 草稿写回正式数据
       r.date = dateYmd;
       r.down = downEl ? downEl.value : (draft.down||'');
@@ -19667,7 +19732,9 @@ var PROD_EQUIP_FAULT_KB = {
       var removed = f.equipment.faults.splice(total - n, n);
       if(PROD_EQUIP_FAULT_EDIT_IDX >= f.equipment.faults.length){ PROD_EQUIP_FAULT_EDIT_IDX=null; PROD_EQUIP_FAULT_EDIT_DRAFT=null; }
       prod_save(f); prod_renderTab('F');
-      prod_toast('已删除 '+removed.length+' 条设备故障记录，剩余 '+f.equipment.faults.length+' 条');
+      prod_toast(i18nTip('已删除 '+removed.length+' 条设备故障记录，剩余 '+f.equipment.faults.length+' 条',
+        'Deleted '+removed.length+' equipment failure record(s), '+f.equipment.faults.length+' left',
+        'Đã xóa '+removed.length+' bản ghi sự cố thiết bị, còn lại '+f.equipment.faults.length));
     }
     /* 设备故障报备通用三语弹窗（原因分析 / 危害等级） */
     function prod_equipFaultTriOpen(orig, field, titleKey){
@@ -39890,6 +39957,17 @@ try { window.__lang = CUR_LANG; } catch(e){}
    幂等：重复调用无副作用。 */
 try { if (window.__langApplyLogin) window.__langApplyLogin(CUR_LANG); } catch(e) {}
 function T() { return TBuildProxy(CUR_LANG); }   // 由下方 TBuildProxy 解析含 empty.* 的合并对象
+/* ★I18N-TIP-20261204（用户 2026-12-04：「英文界面下弹出的提示框还是中文」）：
+   历史上大量提示是写死的中文（prod_toast('请先选择材料') 之类），切到 EN/VI 后仍然弹中文。
+   这里提供一个零依赖的三语选择器：i18nTip(中文, English, Tiếng Việt)，
+   按当前界面语言返回对应文案（缺省回退中文）。 */
+function i18nTip(zh, en, vi){
+  var l = (typeof CUR_LANG !== 'undefined' && CUR_LANG) ? CUR_LANG : 'zh';
+  if(l === 'en') return en || zh;
+  if(l === 'vi') return vi || zh;
+  return zh;
+}
+try { window.i18nTip = i18nTip; } catch(e){}
 /* 历史遗留：zh 包的许多 key（含 auth_xxx、comm_xxx、crm_xxx、wfp_xxx、chg_xxx、
    cli_xxx、srv_xxx 等共约 200 个）被错放在 `empty: {...}` 子对象里，代码用顶层
    访问时全部 undefined。三语包整体迁移工作量大且易误删"有意放在 empty 的键"。
@@ -43280,7 +43358,7 @@ function deleteUser(id) {
   const _meName = ((authUser&&authUser.username)||'').toLowerCase();
   const _triPass = TRI.map(function(s){ return String(s).toLowerCase(); }).indexOf(_meName)>=0;
   const _admPass = _isSuperUser();
-  if (isFullAccessUser(u.login)) { showAlert('该账号为系统最高授权用户，不可删除'); return; }
+  if (isFullAccessUser(u.login)) { showAlert(i18nTip('该账号为系统最高授权用户，不可删除','This is a top-level system account and cannot be deleted','Tài khoản này là cấp quyền cao nhất của hệ thống, không thể xóa')); return; }
   const _needApprove = (!(_triPass||_admPass)) && permLvNorm4(curRawDecision('USR-D3'))==='edit';
   if (!(_triPass||_admPass||_needApprove)) { showAlert(t.usr_perm_no_right || '无权限：该项未对你开放'); return; }
   showCrmOrangeConfirm(
@@ -44596,7 +44674,7 @@ function _commRowThreeCur(p, rateRMB, rateUSD){
 }
 function openCommissionDetail(idx){
   var r = COMM_RECORDS[idx];
-  if (!r){ showToast('记录不存在'); return; }
+  if (!r){ showToast(i18nTip('记录不存在','Record not found','Không tìm thấy bản ghi')); return; }
   window.__commDetailIdx = idx;
   renderCommissionDetail(idx);
   resetModalGeometry('commissionDetailModalOverlay');
@@ -44964,7 +45042,7 @@ function applyCommAddTitle(editMode){
 /* ===== 编辑佣金记录主模态框（合同编号/签单日期/设备金额三币/汇率等）===== */
 function openCommissionEditModal(idx){
   var r = COMM_RECORDS[idx];
-  if (!r){ showToast('记录不存在'); return; }
+  if (!r){ showToast(i18nTip('记录不存在','Record not found','Không tìm thấy bản ghi')); return; }
   resetModalGeometry('commissionAddModalOverlay');
   var ov = document.getElementById('commissionAddModalOverlay');
   if (!ov) return;
@@ -45512,7 +45590,7 @@ function confirmBenReact(){
       }
       showToast(t.comm_amt_sent || '审批请求已发送');
     })
-    .catch(function () { showToast('提交失败'); });
+    .catch(function () { showToast(i18nTip('提交失败','Submit failed','Gửi thất bại')); });
 }
 /* ===== 编辑佣金记录的受益人：打开「新增受益人」窗口（载入该记录已有数据） ===== */
 function openBeneficiaryEdit(idx, bi){
@@ -46164,7 +46242,7 @@ function renderBeneficiaryTable(){
    新增主记录模式 → 回写暂存列表 window.__beneficiaries。 */
 function openBeneficiaryEditForMain(benIdx){
   var recIdx = (typeof window.__commEditIdx === 'number' && window.__commEditIdx >= 0) ? window.__commEditIdx : null;
-  if (recIdx != null && !COMM_RECORDS[recIdx]) { showToast('记录不存在'); return; }
+  if (recIdx != null && !COMM_RECORDS[recIdx]) { showToast(i18nTip('记录不存在','Record not found','Không tìm thấy bản ghi')); return; }
   openBeneficiaryEdit(recIdx, benIdx);
 }
 /* ===== 佣金日期可拖动日历（commFDate / commFDepositDate）=====
@@ -47174,7 +47252,7 @@ function saveUserOrder(orders){
     if(!j || !j.ok) showAlert((j && (j.message || j.error)) || '保存顺序失败');
   }).catch(function(e){
     console.error('saveUserOrder error', e);
-    showAlert('保存顺序失败');
+    showAlert(i18nTip('保存顺序失败','Failed to save the order','Lưu thứ tự thất bại'));
   });
 }
 // 取消用户行选择/移动模式
@@ -49546,11 +49624,11 @@ function prodApprReceiptResolve(id, action){
       sendResolve('reject', 'RETURN_FOR_EDIT').then(function(d2){
         if(d2 && d2.ok){ finish(); }
         else showToast((d2&&d2.msg)||(d&&d.msg)||'操作失败');
-      }).catch(function(){ showToast('操作失败'); });
+      }).catch(function(){ showToast(i18nTip('操作失败','Operation failed','Thao tác thất bại')); });
       return;
     }
     showToast((d&&d.msg)||'操作失败');
-  }).catch(function(){ showToast('操作失败'); });
+  }).catch(function(){ showToast(i18nTip('操作失败','Operation failed','Thao tác thất bại')); });
 }
 /* 审批人可能没有该项目的本地缓存 → 先从服务端取最新工厂数据，保证写入的是共享数据 */
 function prodApprLoadFactory(pid, cb){
@@ -49642,7 +49720,7 @@ function prodApprPassToFinal(pl){
       else { showToast((d&&d.msg)||'提交最终审批失败'); }
       if(typeof loadApprovals==='function') loadApprovals();
       if(typeof refreshPendBadge==='function') refreshPendBadge();
-    }).catch(function(){ showToast('提交最终审批失败'); });
+    }).catch(function(){ showToast(i18nTip('提交最终审批失败','Failed to submit for final approval','Gửi phê duyệt cuối thất bại')); });
   });
 }
 function prodApprApplyInbound(pl){
@@ -65091,7 +65169,7 @@ function fpStartLogin(){
   try {
     if (window.AndroidBridge && window.AndroidBridge.authenticate) { window.AndroidBridge.authenticate(); return; }
   } catch(e){}
-  showToast('指纹登录仅 APP 内可用');
+  showToast(i18nTip('指纹登录仅 APP 内可用','Fingerprint login is only available in the app','Đăng nhập bằng vân tay chỉ dùng được trong ứng dụng'));
 }
 // APK 指纹验证成功后回调：填入已存凭据并自动登录
 window.__fpLogin = function(u, p){
@@ -78932,7 +79010,7 @@ function printModalById(modalId){
 // ===== 在新窗口打开报告（带独立最大化/关闭按钮）=====
 function openReportInNewWindow(modalId){
   var m = document.getElementById(modalId);
-  if(!m){ showAlert('未找到报告弹窗'); return; }
+  if(!m){ showAlert(i18nTip('未找到报告弹窗','Report dialog not found','Không tìm thấy hộp thoại báo cáo')); return; }
   var bodyEl = m.querySelector('.cpr-body');
   var titleEl = m.querySelector('#cprTitleText, #agiRptTitleText');
   var metaEl = m.querySelector('#cprMeta, #agiRptMeta');
@@ -78978,7 +79056,7 @@ function openReportInNewWindow(modalId){
   html += '</body></html>';
 
   var w = window.open('', '_blank', 'width=1100,height=800,resizable=yes,scrollbars=yes,status=no,toolbar=no,menubar=no,location=no');
-  if(!w){ showAlert('新窗口被浏览器拦截，请允许弹窗后重试'); return; }
+  if(!w){ showAlert(i18nTip('新窗口被浏览器拦截，请允许弹窗后重试','The new window was blocked by the browser. Please allow pop-ups and try again.','Cửa sổ mới bị trình duyệt chặn. Vui lòng cho phép pop-up rồi thử lại.')); return; }
   w.document.open();
   w.document.write(html);
   w.document.close();
@@ -82893,7 +82971,7 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
 
   function inst_openProject(id){
     /* ★PERM-V2-WHOLE-20261019：整个项目=隐藏 → 禁止进入 */
-    try{ if (window._projWholeVisible && !window._projWholeVisible(id)){ prod_toast('无权限查看该项目 / No permission'); return; } }catch(e){}
+    try{ if (window._projWholeVisible && !window._projWholeVisible(id)){ prod_toast(i18nTip('无权限查看该项目','No permission to view this project','Không có quyền xem dự án này')); return; } }catch(e){}
     /* 打开项目详情前，把「安装项目列表」记为上一页（跨模块跳转时不记） */
     try{ if(!window.__VIEW_JUMPING) __pushViewHistory(); }catch(e){}
     INST_CUR = id;
