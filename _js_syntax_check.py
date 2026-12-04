@@ -38,6 +38,11 @@ for m in re.finditer(r"<script\b([^>]*)>(.*?)</script\s*>", src, re.S | re.I):
     attrs = m.group(1) or ""
     if re.search(r"\bsrc\s*=", attrs, re.I):
         continue
+    # type="importmap" / "application/json" 等是 JSON 不是 JS，跳过（否则恒报 Unexpected token :）
+    mt = re.search(r"\btype\s*=\s*[\"']?([^\"'>\s]+)", attrs, re.I)
+    if mt and mt.group(1).lower() not in ("text/javascript", "application/javascript", "module", "text/ecmascript", "application/ecmascript"):
+        print("  SKIP (type=%s, 起始行 %d)" % (mt.group(1), src[: m.start(2)].count("\n") + 1))
+        continue
     body = m.group(2)
     start_line = src[: m.start(2)].count("\n") + 1
     if body.strip():

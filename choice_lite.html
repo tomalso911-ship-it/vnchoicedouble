@@ -15274,6 +15274,13 @@ var WL_FLOW_IMG = {
         var h = '<div class="prod-selfcheck" style="margin:6px 0 8px;padding:6px 10px;border-radius:6px;font-size:12px;line-height:1.6;'
           + 'background:' + (future ? '#fff3cd' : '#f5f7fa') + ';border:1px solid ' + (future ? '#e0b800' : '#dfe3e8') + ';color:#444;">'
           + '<b>' + i18nTip('自检', 'Self-check', 'Tự kiểm') + '：</b>' + prod_esc(items.join(' · '));
+        /* ★PROD-DIAG-PUSH-20261204：一键把本机工厂数据强行 PUT 到服务器，并把服务器返回原样显示出来。
+           绕过所有门禁，用来确认"到底是没上传、还是服务器拒收、还是服务器存了但界面没显示"。 */
+        h += '<div style="margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
+          + '<button class="prod-btn mini" type="button" onclick="prod_diagForcePush(this)">'
+          + prod_esc(i18nTip('立即上传并显示结果', 'Upload now &amp; show result', 'Gửi ngay &amp; hiện kết quả')) + '</button>'
+          + '<span id="pe_diag_result" style="font-size:12px;word-break:break-all;"></span>'
+          + '</div>';
         if(future){
           h += '<div style="margin-top:4px;color:#a06000;font-weight:600;">'
             + prod_esc(i18nTip('⚠ 「开始生产日期」(' + ymdToDmy(rawStart) + ') 被填成了未来日期，以前会导致今天的数据既不能保存也不显示（现已自动放宽到今天，但请到 A 概况把它改成今天或更早）',
@@ -15285,16 +15292,69 @@ var WL_FLOW_IMG = {
         return h;
       }catch(e){ return ''; }
     }
+    /* ★PROD-DIAG-PUSH-20261204：绕过所有门禁，直接 PUT 并在页面上显示服务器原始返回。
+       用途：用户报"录入后看不到"时，一次点击即可区分：
+         ① 根本没上传（网络/门禁）② 服务器拒收（回退闸 stale）③ 服务器已存（界面/其它设备问题）。 */
+    function prod_diagForcePush(btn){
+      var f = (typeof prod_get==='function') ? prod_get(PROD_CUR) : null;
+      var box = document.getElementById('pe_diag_result');
+      function show(txt, color){ if(box){ box.textContent = txt; box.style.color = color || '#333'; } }
+      if(!f || !f.id){ show(i18nTip('✗ 没有当前项目', '✗ No current project', '✗ Không có dự án'), '#c62828'); return; }
+      var me = (typeof authUser!=='undefined' && authUser && authUser.username) ? authUser.username : '';
+      if(!me){ show(i18nTip('✗ 未登录', '✗ Not logged in', '✗ Chưa đăng nhập'), '#c62828'); return; }
+      var body = '';
+      try{ body = JSON.stringify({ requester: me, data: f }); }catch(e){ show('✗ JSON ' + e, '#c62828'); return; }
+      var nProd = 0;
+      try{ nProd = Object.keys(f.production||{}).length; }catch(e){}
+      show(i18nTip('上传中… 项目 ', 'Uploading… project ', 'Đang gửi… dự án ') + f.id + ' · ' + body.length + ' B · '
+        + i18nTip('本地产出 ', 'local rows ', 'dòng cục bộ ') + nProd, '#1E90FF');
+      fetch('/api/prod-factory/'+encodeURIComponent(f.id), {
+        method:'PUT', headers:{'Content-Type':'application/json'}, body: body, cache:'no-store'
+      }).then(function(r){
+        return r.text().then(function(t){ return {s:r.status, t:t}; });
+      }).then(function(o){
+        var isStale = (o.t.indexOf('"stale"') >= 0);
+        if(o.s === 200 && !isStale){
+          show(i18nTip('✓ 服务器已保存（HTTP 200）', '✓ Saved on server (HTTP 200)', '✓ Đã lưu trên máy chủ (HTTP 200)'), '#0a7f32');
+          /* 立刻回读校验，确认真落库 */
+          return fetch('/api/prod-factory/'+encodeURIComponent(f.id)+'?me='+encodeURIComponent(me)+'&_='+Date.now(), {cache:'no-store'})
+            .then(function(r2){ return r2.ok ? r2.json() : null; })
+            .then(function(d){
+              var n = Object.keys(((d||{}).data||{}).production||{}).length;
+              var rowTxt = (nProd > n)
+                ? (' · ' + i18nTip('⚠ 服务器只有 ' + n + ' 天（本机 ' + nProd + ' 天），被回退闸拦下部分数据',
+                                  ' · ⚠ server has ' + n + ' day(s) vs local ' + nProd + ' — partially blocked by the rollback guard',
+                                  ' · ⚠ máy chủ chỉ có ' + n + ' ngày (cục bộ ' + nProd + ') — bị chặn một phần'))
+                : (' · ' + i18nTip('服务器产出行数 ', 'server rows ', 'số dòng máy chủ ') + n);
+              if(box) box.textContent += rowTxt;
+            }).catch(function(){});
+        }
+        if(isStale){
+          show(i18nTip('✗ 服务器判定「数据回退」并保留了服务器版本：', '✗ Server treated it as a rollback and kept its version: ', '✗ Máy chủ coi là lùi dữ liệu: ')
+            + o.t.slice(0, 220), '#c62828');
+          return;
+        }
+        show(i18nTip('✗ 上传失败 HTTP ', '✗ Upload failed HTTP ') + o.s + ' · ' + o.t.slice(0, 180), '#c62828');
+      }).catch(function(e){
+        show(i18nTip('✗ 网络失败：', '✗ Network failed: ', '✗ Lỗi mạng: ') + (e && (e.message||e)), '#c62828');
+      });
+    }
+    try{ window.prod_diagForcePush = prod_diagForcePush; }catch(_){}
     function prod_dailyHistoryTable(f, specs){
       /* [安全·不再静默删数据] 旧实现会把所有早于「开始生产日期」的历史产出 delete 掉并 prod_save
          推送到服务端：一旦开始生产日期(prepEnd/planStart)变动，用户已录入的产出就会被永久删除。
          这里改为只「不显示」早于开始日期的记录，绝不删除、绝不保存，数据始终留在库里。 */
       var start = prod_startProdYmd(f);
       var _allProdKeys = Object.keys(f.production||{});
-      var dates = prod_sortDateKeys(_allProdKeys.filter(function(d){ return dmyToYmd(d) >= start; }), true);
-      /* ★PROD-SAVE-LOUD-20261204：数据在库里、只是被「开始生产日期」过滤掉了 —— 必须说明，
-         否则用户看到的就是一张空白表（"我录的数据哪去了？"）。 */
-      var _hiddenByStart = _allProdKeys.length - dates.length;
+      /* ★★PROD-HIST-ALL-20261204（用户贴「生产统计」截图后定位到的真凶）：
+         上面「生产统计 & 曲线图」是按【全部】production 日期汇总的（不看开始生产日期），
+         而这张「历史产出」却把早于 start 的日期整行过滤掉 —— 两张表口径不一致，
+         于是出现「统计里明明有 900,000 片，历史产出一行都没有」的诡异画面。
+         数据绝不允许被界面藏掉：现在一律显示全部日期，早于开始日期的行只加一个灰色小标记说明。 */
+      var dates = prod_sortDateKeys(_allProdKeys, true);
+      var _hiddenByStart = 0;
+      var _beforeStartN = 0;
+      try{ _allProdKeys.forEach(function(d){ if(dmyToYmd(d) < start) _beforeStartN++; }); }catch(e){}
       /* 先算每行与总计，便于“隐藏 0 值列” */
       var rows = dates.map(function(d){
         var rec=f.production[d]; var per={}; var dayTotal=0;
@@ -15307,7 +15367,16 @@ var WL_FLOW_IMG = {
       var grandTotal = rows.reduce(function(a,r){ return a+r.dayTotal; },0);
       var specHouseMap = prod_specHouseMap();
       var disp = PROD_HIST_HIDEZERO ? specs.filter(function(s){ return grand[s]>0; }) : specs;
-      var h = '<div class="prod-table-scroll pe-hist-scroll"><table class="prod-table pe-hist"><thead><tr>'
+      var _notice = '';
+      if(_beforeStartN > 0){
+        /* 数据永不被藏：这里只说明「有几天早于开始生产日期」，并明确它们仍然计入统计/库存 */
+        _notice = '<div style="margin:6px 0;padding:6px 10px;border-radius:6px;background:#eef6ff;border:1px solid #b9d9ff;font-size:12px;color:#255f9a;">'
+          + prod_esc(i18nTip('本表包含 ' + _beforeStartN + ' 天早于「开始生产日期」(' + ymdToDmy(start) + ') 的记录，已标灰显示；这些数据照常计入生产统计与成品库存。',
+            'This table includes ' + _beforeStartN + ' day(s) earlier than the production start date (' + ymdToDmy(start) + '), shown in grey; they still count toward production stats and stock.',
+            'Bảng này gồm ' + _beforeStartN + ' ngày sớm hơn ngày bắt đầu sản xuất (' + ymdToDmy(start) + '), hiển thị xám; vẫn tính vào thống kê và tồn kho.'))
+          + '</div>';
+      }
+      var h = _notice + '<div class="prod-table-scroll pe-hist-scroll"><table class="prod-table pe-hist"><thead><tr>'
         + '<th class="pe-col-no">'+pt('thr_no')+'</th><th class="pe-col-date">'+pt('thr_date')+'</th><th class="pe-col-holiday">'+pt('lbl_holiday')+'</th><th class="pe-col-rec">'+pt('thr_recorder')+'</th><th class="pe-col-wx-am">'+pt('wx_am')+'</th><th class="pe-col-wx-pm">'+pt('wx_pm')+'</th>';
       disp.forEach(function(s){
         var houses = specHouseMap[s]||[];
@@ -15332,7 +15401,13 @@ var WL_FLOW_IMG = {
       rows.forEach(function(r, idx){
         var d=r.d, rec=r.rec, per=r.per;
         var recName = rec.recorder || ((typeof prod_loginUser==='function') ? prod_loginUser() : '');
-        h += '<tr><td class="pe-col-no">'+(rows.length - idx)+'</td><td class="pe-col-date">'+prod_dateShort(d)+'</td><td class="pe-col-holiday">'+((rec.holiday==='yes')?pt('opt_yes'):pt('opt_no'))+'</td><td class="pe-col-rec" title="'+prod_esc(recName)+'">'+prod_esc(recName)+'</td>'+prod_dailyWxCells(rec);
+        var _early = false; try{ _early = (dmyToYmd(d) < start); }catch(e){}
+        var _dateCell = prod_dateShort(d) + (_early
+          ? ' <span style="font-size:10px;color:#98a2b3;white-space:nowrap;" title="'
+            + prod_esc(i18nTip('早于「开始生产日期」(' + ymdToDmy(start) + ')，数据仍然有效', 'Earlier than the production start date (' + ymdToDmy(start) + '); data is still valid', 'Sớm hơn ngày bắt đầu sản xuất (' + ymdToDmy(start) + '); dữ liệu vẫn hợp lệ'))
+            + '">' + prod_esc(i18nTip('早于开始日', '< start', '< bắt đầu')) + '</span>'
+          : '');
+        h += '<tr'+(_early?' style="opacity:.85;"':'')+'><td class="pe-col-no">'+(rows.length - idx)+'</td><td class="pe-col-date">'+_dateCell+'</td><td class="pe-col-holiday">'+((rec.holiday==='yes')?pt('opt_yes'):pt('opt_no'))+'</td><td class="pe-col-rec" title="'+prod_esc(recName)+'">'+prod_esc(recName)+'</td>'+prod_dailyWxCells(rec);
         disp.forEach(function(s){
           var v=per[s]||0;
           var houses = specHouseMap[s]||[];
