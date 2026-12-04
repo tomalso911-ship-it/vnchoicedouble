@@ -5014,6 +5014,8 @@ window.lib_switchTab = window.lib_switchTab || function (k) {
       var h = '';
       list.forEach(function(p){
         var id = p.id;
+        /* ★PERM-HIDE-CARD-20261204：该项目工作日志两个页签都隐藏 → 卡片不出现 */
+        try{ if (typeof window._projModVisible === 'function' && !window._projModVisible(id, PERM_WL_KEYS)) return; }catch(e){}
         var f = (typeof prod_get === 'function') ? prod_get(id) : null;
         var client = wl_name(p);
         var prov = p.province || p.region || '';
@@ -5039,6 +5041,8 @@ window.lib_switchTab = window.lib_switchTab || function (k) {
     function wl_open(id){
       /* ★PERM-V2-WHOLE-20261019：整个项目=隐藏 → 禁止进入 */
       try{ if (window._projWholeVisible && !window._projWholeVisible(id)){ alert(i18nTip('无权限查看该项目','No permission to view this project','Không có quyền xem dự án này')); return; } }catch(e){}
+      /* ★PERM-HIDE-CARD-20261204：工作日志两个页签都隐藏 → 不允许进入 */
+      try{ if (typeof window._projModVisible === 'function' && !window._projModVisible(id, PERM_WL_KEYS)){ alert(i18nTip('无权限查看该项目','No permission to view this project','Không có quyền xem dự án này')); return; } }catch(e){}
       var list = (typeof globalWonData !== 'undefined' && globalWonData) ? globalWonData : [];
       var p = list.find(function(x){ return String(x.id||'') === String(id||''); });
       if(!p) return;
@@ -9197,7 +9201,10 @@ var WL_FLOW_IMG = {
       if(!data.length){ box.innerHTML = '<div class="prod-empty">'+pt('empty_card')+'</div>'; return; }
       var h = '';
       data.forEach(function(p){
-        var id = p.id; var f = prod_get(id);
+        var id = p.id;
+        /* ★PERM-HIDE-CARD-20261204：该项目 A/B/C/D/E/F/H 全部隐藏 → 生产卡片不出现 */
+        try{ if (typeof window._projModVisible === 'function' && !window._projModVisible(id, PERM_PROD_KEYS)) return; }catch(e){}
+        var f = prod_get(id);
         var client = p.client || p.customer || p.name || '—';
         var prov = p.province || p.region || '';
         var code = p.contract_no || p.code || ('#'+id);
@@ -9236,6 +9243,8 @@ var WL_FLOW_IMG = {
     function prod_open(id){
       /* ★PERM-V2-WHOLE-20261019：整个项目=隐藏 → 禁止进入（含旧链接/跨模块跳转兜底） */
       try{ if (window._projWholeVisible && !window._projWholeVisible(id)){ prod_toast(pt('toast_no_auth') || '无权限查看该项目'); return; } }catch(e){}
+      /* ★PERM-HIDE-CARD-20261204：生产 A~H 全部隐藏 → 不允许进入（防跨模块跳转/旧链接绕过） */
+      try{ if (typeof window._projModVisible === 'function' && !window._projModVisible(id, PERM_PROD_KEYS)){ prod_toast(pt('toast_no_auth') || '无权限查看该项目'); return; } }catch(e){}
       /* 打开项目详情前，把「现场工厂列表」记为上一页（跨模块跳转时不记，用户并没看到列表） */
       try{ if(!window.__VIEW_JUMPING) __pushViewHistory(); }catch(e){}
       PROD_CUR = id;
@@ -44798,6 +44807,23 @@ function _anyProjModVisible(keys){
   return false;
 }
 window._anyProjModVisible = _anyProjModVisible;
+/* ★PERM-HIDE-CARD-20261204：单个项目卡片是否还能看到（按该模块组的授权判断）。
+   与 _anyProjModVisible 相反 —— 这个是「这个项目在这个模块里有没有任何可看的东西」。
+   「整个项目=隐藏」→ 卡片同样不出现（列表页也不该留一个点了就报无权进不去的卡片）。 */
+function _projModVisible(pid, keys){
+  try{
+    if (typeof window._projWholeVisible === 'function' && !window._projWholeVisible(pid)) return false;
+    if (typeof permLvProj !== 'function' || pid === null || pid === undefined || pid === '') return true;
+    for (var i = 0; i < keys.length; i++){
+      if (permLvProj(pid, keys[i]) !== 'hide') return true;
+    }
+    return false;
+  }catch(e){ return true; }
+}
+window._projModVisible = _projModVisible;
+var PERM_PROD_KEYS = ['prod_A','prod_B','prod_C','prod_D','prod_E','prod_F','prod_H'];
+var PERM_INST_KEYS = ['inst_A','inst_B','inst_C'];
+var PERM_WL_KEYS   = ['wl_daily','wl_mywork'];
 function viewAllowed(name){
   if (typeof authUser === 'undefined' || !authUser) return false;
   // ★PERM-CONTRACT-20261110：取消 _isSuperUser 包裹 —— 所有账号（含 tom/admin/cuong/james）
@@ -83764,7 +83790,10 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     if(!data.length){ box.innerHTML = '<div class="prod-empty">'+it('inst_empty')+'</div>'; return; }
     var h = '';
     data.forEach(function(p){
-      var id = p.id; var f = inst_get(id);
+      var id = p.id;
+      /* ★PERM-HIDE-CARD-20261204：该项目安装 A/B/C 全部隐藏 → 安装卡片不出现 */
+      try{ if (typeof window._projModVisible === 'function' && !window._projModVisible(id, PERM_INST_KEYS)) return; }catch(e){}
+      var f = inst_get(id);
       var client = p.client || p.customer || p.name || '—';
       var prov = p.province || p.region || '';
       var code = p.contract_no || p.code || ('#'+id);
@@ -83783,6 +83812,8 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
   function inst_openProject(id){
     /* ★PERM-V2-WHOLE-20261019：整个项目=隐藏 → 禁止进入 */
     try{ if (window._projWholeVisible && !window._projWholeVisible(id)){ prod_toast(i18nTip('无权限查看该项目','No permission to view this project','Không có quyền xem dự án này')); return; } }catch(e){}
+    /* ★PERM-HIDE-CARD-20261204：安装 A/B/C 全部隐藏 → 不允许进入 */
+    try{ if (typeof window._projModVisible === 'function' && !window._projModVisible(id, PERM_INST_KEYS)){ prod_toast(i18nTip('无权限查看该项目','No permission to view this project','Không có quyền xem dự án này')); return; } }catch(e){}
     /* 打开项目详情前，把「安装项目列表」记为上一页（跨模块跳转时不记） */
     try{ if(!window.__VIEW_JUMPING) __pushViewHistory(); }catch(e){}
     INST_CUR = id;
