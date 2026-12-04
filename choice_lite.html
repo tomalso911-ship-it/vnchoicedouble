@@ -86116,6 +86116,18 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
       });
       h += '<div class="inst-zone-team-role inst-zone-team-role-house"><label>'+it('inst_lbl_house')+'</label>'
         + '<select id="ic_zt_'+zoneNum+'_'+ti+'_house" onchange="inst_saveWorkers()"'+(zoneHouses.length?'':' disabled')+'>'+houseOpts+'</select></div>';
+      /* ★INST-NO-SHIPPED-HINT-20261204（用户 2026-12-04 实测反馈：区域里选不到猪舍、安装数量录不进去、已安装恒 0）：
+         根因 = 猪舍下拉会过滤掉「所有规格发货量都是 0」的栋（见上面 zoneHouses 的 filter），
+         所以项目还没做「出库→移动至该猪舍」时，下拉里一栋都没有，也没有任何说明。
+         这里直接把原因和解决路径写在卡片上，不再让用户对着空下拉猜。 */
+      if(!zoneHouses.length){
+        h += '<div style="grid-column:1/-1;margin:4px 0 2px;padding:5px 8px;border-radius:5px;background:#fff8e1;border:1px solid #ffe08a;font-size:12px;color:#8a5a00;line-height:1.6;">'
+          + prod_esc(i18nTip(
+              '该区域还没有「已发货」的栋，所以猪舍下拉是空的、安装数量无法录入（已安装会一直是 0）。请先到 生产 → 成品库存 → 出库（出库后移动至该猪舍），回来后这里就能选到该栋。',
+              'No shipped building in this zone yet, so the house dropdown is empty and installed qty cannot be entered (it will stay 0). First go to Production → Finished stock → Outbound (move to that house), then come back.',
+              'Khu này chưa có chuồng nào được xuất kho nên danh sách chuồng trống, không nhập được số lượng lắp đặt (sẽ luôn là 0). Hãy vào Sản xuất → Tồn kho thành phẩm → Xuất kho (chuyển đến chuồng đó) rồi quay lại.'))
+          + '</div>';
+      }
       INST_ROLES.forEach(function(rk){
         if(rk[0]==='reporter' || rk[0]==='leader') return;
         var val = holidayYes ? 0 : inst_teamVal(teamObj, rk[0]);
