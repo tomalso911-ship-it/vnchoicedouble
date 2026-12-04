@@ -13919,6 +13919,7 @@ var WL_FLOW_IMG = {
         if(ymd > todayYmd) dd = ymdToDmy(todayYmd);
         var el = prod_el('pe_date'); if(el) el.value = dd;
       }
+      PROD_PE_ENTRY_IDX = -1;   /* 换日期 = 不再编辑原来那一行，保存时按新增处理 */
       PROD_PE_DRAFT = prod_dailyDraftFor(dd);
       /* ★PE-ALWAYS-EDIT-20261110：切日期同样保持编辑态（否则切到有数据的日期就又变成无胶囊的只读表）。
          用户 2026-11-10 要求恢复旧交互：随时都能看到全部猪舍胶囊并直接录入。 */
@@ -14006,7 +14007,7 @@ var WL_FLOW_IMG = {
       prod_syncFinished(f);   /* ★PROD-FIN-SYNC-20261204：进页先按 production 重建 finished（自检/汇总/统计口径一致） */
       var todayYmd = prod_today();
       var todayDmy = ymdToDmy(todayYmd);
-      if(!PROD_PE_DRAFT || PROD_PE_DRAFT._cur !== PROD_CUR){ PROD_PE_DRAFT = prod_dailyDraftFor(todayDmy); }
+      if(!PROD_PE_DRAFT || PROD_PE_DRAFT._cur !== PROD_CUR){ PROD_PE_ENTRY_IDX = -1; PROD_PE_DRAFT = prod_dailyDraftFor(todayDmy); }
       if(PROD_PE_DRAFT.date === todayDmy && (!PROD_PE_DRAFT.weatherAm || !PROD_PE_DRAFT.weatherPm)){ prodTryCaptureWeather(); }
       /* ★PE-ALWAYS-EDIT-20261110（用户 2026-11-10 明确要求：恢复「一进每日生产就有全部猪舍胶囊」的旧样子）：
          旧逻辑是「已保存的日期默认只读、只有没数据的日期才进编辑」，导致当天已经录过产量时
@@ -15180,8 +15181,12 @@ var WL_FLOW_IMG = {
       }
       if(!(any > 0)) return false;
       var rec = prod_dailyBuildRec(d);
-      f.production = f.production || {};
-      f.production[d] = rec;
+      /* ★PROD-PE-APPEND-20261204：自动保存也只更新「本次这一行」，不整日覆盖。
+         首次自动保存会新增一行，随后把 idx 指向这一行 —— 继续输入只更新它，
+         不会因为 2.5 秒节流反复新增一堆只有半截数字的行。 */
+      var _wasNew = (PROD_PE_ENTRY_IDX < 0);
+      var _day = prod_peApplySave(f, d, rec);
+      if(_wasNew && _day && _day.entries) PROD_PE_ENTRY_IDX = _day.entries.length - 1;
       /* 与手动保存一致：写入即清墓碑，重新录入必须能覆盖历史删除 */
       try{
         if(f.productionDeleted && f.productionDeleted[d]){ delete f.productionDeleted[d]; if(!Object.keys(f.productionDeleted).length) delete f.productionDeleted; }
@@ -15212,8 +15217,11 @@ var WL_FLOW_IMG = {
         return;
       }
       var rec = prod_dailyBuildRec(d);
-      f.production = f.production||{};
-      f.production[d] = rec;
+      /* ★PROD-PE-APPEND-20261204（用户 2026-12-04：「为什么保存是覆盖了之前的记录，必须是新增的记录」）：
+         同一天多次保存 = 追加一条新记录（历史产出表多一行），绝不覆盖已有那一行。
+         只有从历史行点 ✏️ 进入编辑时（PROD_PE_ENTRY_IDX>=0）才回写那一行。 */
+      var _isNewRow = (PROD_PE_ENTRY_IDX < 0);
+      prod_peApplySave(f, d, rec);
       /* ★PROD-REVIVE-20261204（用户 2026-12-04：「刚录入的每日生产数据看不到、甚至空白、其他用户也没看到」）：
          根因 = 删除墓碑 productionDeleted[日期] 是【永久】的。
          只要某天被删过一次（误点🗑、旧版批量清理、别的设备推过墓碑），
@@ -15248,7 +15256,10 @@ var WL_FLOW_IMG = {
         }
       }catch(e){}
       try{ window.__PROD_LAST_SAVE = { date:d, specs:_nSpec, qty:_nQty, at:Date.now() }; }catch(e){}
-      PROD_PE_DRAFT = prod_dailyDraftFor(d);
+      /* ★PROD-PE-APPEND-20261204：这一行已经落库 → 重置为「新增」状态，
+         数量框清零（猪舍/规格胶囊保留），下一次填数字保存就是再追加一行，不再覆盖刚才那行。 */
+      PROD_PE_ENTRY_IDX = -1;
+      PROD_PE_DRAFT = prod_dailyQtyZeroKeepSelection(prod_dailyDraftFor(d));
       /* ★PE-ALWAYS-EDIT-20261110（用户 2026-11-10 要求恢复旧样子）：
          原来保存后强制回只读 → 猪舍胶囊又消失，用户以为功能坏了。
          现在保存后【保持编辑态】，胶囊一直在，可继续录入其它猪舍/规格；
@@ -15260,7 +15271,10 @@ var WL_FLOW_IMG = {
           'Saved ' + d + ' but the output is 0 pcs: click a house chip, then a spec chip, then enter the quantity.',
           'Đã lưu ' + d + ' nhưng sản lượng là 0 tấm: bấm chuồng, rồi bấm quy cách, rồi nhập số lượng.'));
       } else {
-        prod_toast((pt('toast_prod_saved') || '已保存') + ' · ' + d + ' · '
+        prod_toast((_isNewRow
+            ? i18nTip('已新增一行记录', 'New record added', 'Đã thêm 1 bản ghi')
+            : i18nTip('已更新这一行记录', 'This record updated', 'Đã cập nhật bản ghi này'))
+          + ' · ' + d + ' · '
           + i18nTip(_nSpec + ' 个规格 ' + prod_fmtNum(_nQty) + ' 片',
                     _nSpec + ' spec(s) · ' + prod_fmtNum(_nQty) + ' pcs',
                     _nSpec + ' quy cách · ' + prod_fmtNum(_nQty) + ' tấm'));
@@ -15289,6 +15303,115 @@ var WL_FLOW_IMG = {
         prod_recomputeFinished(f);
       }catch(e){}
       return f;
+    }
+    /* ================= ★PROD-PE-APPEND-20261204：每日生产改成「流水式多行记录」 =================
+       用户 2026-12-04 明确要求：同一天多次保存必须【新增一行记录】，绝不能覆盖之前那一行。
+       数据结构（向后兼容，旧数据不用迁移）：
+         f.production['04/12/2026'] = {
+            date, holiday, recorder, weatherAm, weatherPm,
+            entries: [ {at, recorder, lines:{...}} , ... ],   // ← 流水：每条 = 历史产出表的一行
+            lines: {...}                                       // ← 聚合（各 entry 相加），统计/出库/finished 仍用它
+         }
+       旧记录没有 entries：prod_peEntries() 会把它当成「唯一的一行」读出来，第一次保存时才落地。 */
+    var PROD_PE_ENTRY_IDX = -1;      /* 正在编辑哪一行（历史产出里的行序号）；-1 = 本次保存是新增一行 */
+    function prod_peEntries(rec){
+      if(!rec || typeof rec!=='object') return [];
+      if(Object.prototype.toString.call(rec.entries)==='[object Array]' && rec.entries.length) return rec.entries;
+      /* 还没有任何内容（新建的空当天记录）→ 没有历史行，别凭空造一条空记录 */
+      var _L = rec.lines;
+      if(!_L || typeof _L!=='object' || !Object.keys(_L).length) return [];
+      /* 旧格式：整天只有一份 lines → 视为一条记录 */
+      return [{ at: (+rec._at||0)||Date.now(), recorder: rec.recorder||'', holiday: rec.holiday||'no',
+                weatherAm: rec.weatherAm||null, weatherPm: rec.weatherPm||null,
+                lines: JSON.parse(JSON.stringify(rec.lines||{})) }];
+    }
+    function prod_peAggLines(entries){
+      var agg = {};
+      (entries||[]).forEach(function(e){
+        var L = (e && e.lines) || {};
+        for(var n in L){ if(!L.hasOwnProperty(n)) continue;
+          var src = L[n] || {};
+          var dst = agg[n] || (agg[n] = {houses:[], qty:{}, qtyDetail:{}});
+          (src.houses||[]).forEach(function(h){ if(dst.houses.indexOf(h)<0) dst.houses.push(h); });
+          var add = {}; try{ prod_lineAddQty(src, add); }catch(_){}
+          for(var s in add){ if(!add.hasOwnProperty(s)) continue; dst.qty[s] = (+dst.qty[s]||0) + (+add[s]||0); }
+          var qd = src.qtyDetail || {};
+          for(var s2 in qd){ if(!qd.hasOwnProperty(s2)) continue;
+            var d2 = dst.qtyDetail[s2] || (dst.qtyDetail[s2] = {});
+            for(var h2 in qd[s2]){ if(!qd[s2].hasOwnProperty(h2)) continue; d2[h2] = (+d2[h2]||0) + (+qd[s2][h2]||0); }
+          }
+        }
+      });
+      return agg;
+    }
+    /* 把「本次草稿」写进当天记录：idx>=0 覆盖该行，idx<0 追加新行；随后重算当天聚合 lines。 */
+    function prod_peApplySave(f, d, rec){
+      if(!f || !d || !rec) return null;
+      f.production = f.production || {};
+      var day = (f.production[d] && typeof f.production[d]==='object') ? f.production[d] : null;
+      var entries = prod_peEntries(day || {});
+      var entry = {
+        at: Date.now(),
+        recorder: rec.recorder || '',
+        holiday: rec.holiday || 'no',
+        weatherAm: rec.weatherAm || null,
+        weatherPm: rec.weatherPm || null,
+        lines: JSON.parse(JSON.stringify(rec.lines || {}))
+      };
+      var idx = (typeof PROD_PE_ENTRY_IDX === 'number') ? PROD_PE_ENTRY_IDX : -1;
+      if(idx >= 0 && idx < entries.length) entries[idx] = entry; else entries.push(entry);
+      var out = (day || {});
+      out.date = d;
+      out.entries = entries;
+      out.lines = prod_peAggLines(entries);
+      /* 表头信息：保留第一次录入时的填表人/假期，天气取最新一条 */
+      if(!out.recorder) out.recorder = entry.recorder;
+      if(rec.holiday) out.holiday = rec.holiday;
+      if(entry.weatherAm) out.weatherAm = entry.weatherAm;
+      if(entry.weatherPm) out.weatherPm = entry.weatherPm;
+      out._at = entry.at;
+      f.production[d] = out;
+      return out;
+    }
+    /* 读取某一天第 idx 行，生成编辑用草稿（其余行保持不变） */
+    function prod_dailyDraftForEntry(dmy, idx){
+      var key = prod_dmy(dmy);
+      var f = prod_get(PROD_CUR);
+      var day = (f.production && f.production[key]) ? f.production[key] : null;
+      var entries = prod_peEntries(day || {});
+      var e = entries[idx] || entries[entries.length-1] || null;
+      var d = prod_dailyDraftFor(key);
+      if(e){
+        d.lines = {};
+        var L = e.lines || {};
+        for(var n in L){ if(!L.hasOwnProperty(n)) continue; var src = L[n] || {};
+          var nl = {houses:(src.houses||[]).slice(), qty:{}, qtyDetail:{}};
+          var qd = src.qtyDetail || {};
+          for(var s in qd){ if(!qd.hasOwnProperty(s)) continue; nl.qtyDetail[s]={};
+            for(var h in qd[s]){ if(qd[s].hasOwnProperty(h)) nl.qtyDetail[s][h]=+qd[s][h]||0; } nl.qty[s]=0; }
+          var q = src.qty || {};
+          for(var s2 in q){ if(!q.hasOwnProperty(s2)) continue; nl.qty[s2]=+q[s2]||0; if(!nl.qtyDetail[s2]) nl.qtyDetail[s2]={}; }
+          for(var s3 in nl.qtyDetail){ prod_dailySyncQtyTotal(nl, s3); }
+          d.lines[n] = nl;
+        }
+        if(e.recorder) d.recorder = e.recorder;
+      }
+      return d;
+    }
+    /* 保存后清空数量框但保留已选猪舍/规格：下一次录入自然是「新增一行」 */
+    function prod_dailyQtyZeroKeepSelection(draft){
+      if(!draft || !draft.lines) return draft;
+      for(var n in draft.lines){ if(!draft.lines.hasOwnProperty(n)) continue;
+        var line = draft.lines[n] || {};
+        var qty = {};
+        for(var s in (line.qty||{})){ if(line.qty.hasOwnProperty(s)) qty[s] = 0; }
+        line.qty = qty;
+        var qd = line.qtyDetail || {};
+        for(var s2 in qd){ if(!qd.hasOwnProperty(s2)) continue;
+          for(var h in (qd[s2]||{})){ if(qd[s2].hasOwnProperty(h)) qd[s2][h] = 0; }
+        }
+      }
+      return draft;
     }
     /* ★PE-HIST-UI-20261108：历史产出表鼠标悬停「十字高亮」（整行 + 整列，淡黄）。
        document 级委托只绑一次，表格重渲染后依然有效；每次移动只操作同类名的少量单元格。 */
@@ -15429,12 +15552,23 @@ var WL_FLOW_IMG = {
       var _hiddenByStart = 0;
       var _beforeStartN = 0;
       try{ _allProdKeys.forEach(function(d){ if(dmyToYmd(d) < start) _beforeStartN++; }); }catch(e){}
-      /* 先算每行与总计，便于“隐藏 0 值列” */
-      var rows = dates.map(function(d){
-        var rec=f.production[d]; var per={}; var dayTotal=0;
-        for(var n in (rec.lines||{})){ var add={}; prod_lineAddQty(rec.lines[n], add); for(var s in add){ per[s]=(per[s]||0)+add[s]; } }
-        specs.forEach(function(s){ dayTotal+=(per[s]||0); });
-        return {d:d, rec:rec, per:per, dayTotal:dayTotal};
+      /* 先算每行与总计，便于“隐藏 0 值列”。
+         ★PROD-PE-APPEND-20261204：一行 = 当天的一条【记录】(entries[i])，
+         同一天保存多次就展开成多行，互不覆盖。 */
+      var rows = [];
+      dates.forEach(function(d){
+        var rec = f.production[d] || {};
+        var entries = prod_peEntries(rec);
+        entries.forEach(function(e, i){
+          var per={}; var dayTotal=0;
+          for(var n in (e.lines||{})){ var add={}; prod_lineAddQty(e.lines[n], add); for(var s in add){ per[s]=(per[s]||0)+add[s]; } }
+          specs.forEach(function(s){ dayTotal+=(per[s]||0); });
+          rows.push({ d:d, rec:rec, entry:e, eidx:i, per:per, dayTotal:dayTotal,
+                      recorder:(e.recorder || rec.recorder || ''),
+                      holiday:(rec.holiday || e.holiday || 'no'),
+                      weatherAm:(e.weatherAm || rec.weatherAm || null),
+                      weatherPm:(e.weatherPm || rec.weatherPm || null) });
+        });
       });
       var grand = {}; specs.forEach(function(s){ grand[s]=0; });
       rows.forEach(function(r){ specs.forEach(function(s){ grand[s]+=(r.per[s]||0); }); });
@@ -15474,14 +15608,14 @@ var WL_FLOW_IMG = {
       }
       rows.forEach(function(r, idx){
         var d=r.d, rec=r.rec, per=r.per;
-        var recName = rec.recorder || ((typeof prod_loginUser==='function') ? prod_loginUser() : '');
+        var recName = r.recorder || ((typeof prod_loginUser==='function') ? prod_loginUser() : '');
         var _early = false; try{ _early = (dmyToYmd(d) < start); }catch(e){}
         var _dateCell = prod_dateShort(d) + (_early
           ? ' <span style="font-size:10px;color:#98a2b3;white-space:nowrap;" title="'
             + prod_esc(i18nTip('早于「开始生产日期」(' + ymdToDmy(start) + ')，数据仍然有效', 'Earlier than the production start date (' + ymdToDmy(start) + '); data is still valid', 'Sớm hơn ngày bắt đầu sản xuất (' + ymdToDmy(start) + '); dữ liệu vẫn hợp lệ'))
             + '">' + prod_esc(i18nTip('早于开始日', '< start', '< bắt đầu')) + '</span>'
           : '');
-        h += '<tr'+(_early?' style="opacity:.85;"':'')+'><td class="pe-col-no">'+(rows.length - idx)+'</td><td class="pe-col-date">'+_dateCell+'</td><td class="pe-col-holiday">'+((rec.holiday==='yes')?pt('opt_yes'):pt('opt_no'))+'</td><td class="pe-col-rec" title="'+prod_esc(recName)+'">'+prod_esc(recName)+'</td>'+prod_dailyWxCells(rec);
+        h += '<tr'+(_early?' style="opacity:.85;"':'')+'><td class="pe-col-no">'+(rows.length - idx)+'</td><td class="pe-col-date">'+_dateCell+'</td><td class="pe-col-holiday">'+((r.holiday==='yes')?pt('opt_yes'):pt('opt_no'))+'</td><td class="pe-col-rec" title="'+prod_esc(recName)+'">'+prod_esc(recName)+'</td>'+prod_dailyWxCells({weatherAm:r.weatherAm, weatherPm:r.weatherPm});
         disp.forEach(function(s){
           var v=per[s]||0;
           var houses = specHouseMap[s]||[];
@@ -15490,9 +15624,9 @@ var WL_FLOW_IMG = {
         });
         h += '<td class="pe-col-total"><b>'+prod_fmtNum(r.dayTotal)+'</b></td>'
           + '<td class="pe-col-photo" data-date="'+prod_esc(d)+'"><span class="inst-photo-count" onclick="prod_openPhotoViewer(\''+prod_esc(d)+'\')" title="'+prod_esc(pt('prod_lbl_photos_view'))+'">0</span></td>'
-          + '<td class="pe-col-act"><button class="prod-op" aria-label="'+pt('op_edit')+'" onclick="prod_editProductionRow(\''+prod_esc(d)+'\')">✏️</button>'
+          + '<td class="pe-col-act"><button class="prod-op" aria-label="'+pt('op_edit')+'" onclick="prod_editProductionRow(\''+prod_esc(d)+'\','+r.eidx+')">✏️</button>'
           + '<button class="prod-op" onclick="prod_copyProductionRow(\''+prod_esc(d)+'\')">📋</button>'
-          + '<button class="prod-op" aria-label="'+pt('op_del')+'" onclick="prod_delProductionRow(\''+prod_esc(d)+'\', this)">🗑️</button></td></tr>';
+          + '<button class="prod-op" aria-label="'+pt('op_del')+'" onclick="prod_delProductionRow(\''+prod_esc(d)+'\', this,'+r.eidx+')">🗑️</button></td></tr>';
       });
       h += '</tbody><tfoot><tr class="pe-grand"><td colspan="6"><b>'+pt('thr_total_pcs')+'</b></td>';
       disp.forEach(function(s){ h += '<td><b>'+prod_fmtNum(grand[s])+'</b></td>'; });
@@ -15518,18 +15652,36 @@ var WL_FLOW_IMG = {
       }
       return rev;
     }
-    function prod_editProductionRow(d){
+    function prod_editProductionRow(d, eidx){
       var key = prod_dmy(d);
-      PROD_PE_DRAFT = prod_dailyDraftFor(key);
+      /* ★PROD-PE-APPEND-20261204：只编辑被点的那一行（记下 index），保存时回写这一行，不新增也不覆盖别的行 */
+      PROD_PE_ENTRY_IDX = (typeof eidx === 'number') ? eidx : -1;
+      PROD_PE_DRAFT = (PROD_PE_ENTRY_IDX >= 0) ? prod_dailyDraftForEntry(key, PROD_PE_ENTRY_IDX) : prod_dailyDraftFor(key);
       /* [锁死] 从历史记录点“编辑”必须强制进入编辑模式 */
       PROD_PE_EDIT_MODE = true;  /* 从历史记录点编辑进入编辑模式 */
       var el=prod_el('pe_date'); if(el) el.value = key;
       prod_renderTab('E');
     }
-    function prod_delProductionRow(d, btn){
+    function prod_delProductionRow(d, btn, eidx){
       var key = prod_dmy(d);
       var f=prod_get(PROD_CUR); if(!f || !f.production || !f.production[key]) return;
       prod_confirmPopover(btn, {title:pt('confirm_del_title'), msg:pt('confirm_del_msg'), ok:pt('btn_ok'), cancel:pt('btn_cancel')}, function(){
+        /* ★PROD-PE-APPEND-20261204：只删被点的这一行；当天还有别的行时保留日期，只有最后一行才整天删除 */
+        var day = f.production[key];
+        var entries = prod_peEntries(day);
+        var idx = (typeof eidx === 'number') ? eidx : -1;
+        if(entries.length > 1 && idx >= 0 && idx < entries.length){
+          entries.splice(idx, 1);
+          day.entries = entries;
+          day.lines = prod_peAggLines(entries);
+          day._at = Date.now();
+          f.production[key] = day;
+          PROD_PE_ENTRY_IDX = -1;
+          prod_recomputeFinished(f);
+          prod_save(f);
+          prod_renderTab('E');
+          return;
+        }
         delete f.production[key];
         /* 删除墓碑：记录已删除的日期，避免服务端/本地另一端的旧快照在并集合并时把它复活。
            ★PROD-REVIVE-20261204：墓碑必须带【时间戳】并只在短期内生效（见 prod_mergeFactory）。
