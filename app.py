@@ -8038,6 +8038,36 @@ def _tomb_prune(m):
     return keep, (len(keep) != len(m))
 
 
+def _day_at(rec, fallback=0):
+    """取「这一天数据」的写入时间（毫秒）。新记录带 _at，旧记录退回整包 __savedAt。"""
+    try:
+        if isinstance(rec, dict):
+            for k in ("_at", "_savedAt"):
+                if rec.get(k):
+                    return float(rec[k])
+    except Exception:
+        pass
+    try:
+        return float(fallback or 0)
+    except Exception:
+        return 0
+
+
+def _tomb_beats(ts, srv_rec, srv_fallback=0):
+    """★PROD-TOMB-VS-DATA-20261204：墓碑只有比服务器上【这一天的数据】更新时才允许删。
+    否则一个旧标签页/旧快照里的墓碑就能把别人刚录好的数据删掉（2026-12-04 项目 35 的
+    04/12/2026 就是这样被删空的）。"""
+    if not _tomb_honored(ts):
+        return False
+    srv_at = _day_at(srv_rec, srv_fallback)
+    if srv_at <= 0:
+        return True
+    try:
+        return float(ts) >= srv_at
+    except Exception:
+        return False
+
+
 def _merge_factory_keep_install(payload, existing):
     """回退闸合并：以服务器现有完整数据(existing)为基底，保留用户本次的安装编辑(installation)，
     其余字段(出库/物料/设备等)一律采用服务器更完整的版本，从而避免“本地旧快照覆盖服务器新数据”，
@@ -8055,13 +8085,17 @@ def _merge_factory_keep_install(payload, existing):
         try:
             # 客户端本次编辑优先（与 installation 的处理保持一致），服务器独有的日期补回来
             merged_map = _merge_date_map(payload.get(key), existing.get(key))
-            # 删除墓碑：任一端标记为删除的日期不再复活
+            # 删除墓碑：只压制「比数据旧」的墓碑（PROD-TOMB-VS-DATA-20261204）
             tomb = {}
+            _srv_fb = existing.get("__savedAt") if isinstance(existing, dict) else 0
             for side in (existing, payload):
                 t = side.get(key + "Deleted") if isinstance(side, dict) else None
                 if isinstance(t, dict):
                     for dk, dv in t.items():
-                        if _tomb_honored(dv):
+                        _srv_day = None
+                        if isinstance(existing.get(key), dict):
+                            _srv_day = existing[key].get(dk)
+                        if _tomb_beats(dv, _srv_day, _srv_fb):
                             tomb[dk] = 1
             for dk in tomb:
                 merged_map.pop(dk, None)
@@ -8217,12 +8251,52 @@ def api_prod_factory_put(pid):
                         payload[_key + "Deleted"] = _tomb_clean
                         _tomb = _tomb_clean
                         _dirty = True
-                    for _dk, _dv in _tomb.items():
-                        if _tomb_honored(_dv):
+                    _srv_fb = _pre.get("__savedAt") or 0
+                    _pre_key = _pre.get(_key) if isinstance(_pre.get(_key), dict) else {}
+                    for _dk, _dv in list(_tomb.items()):
+                        # ★PROD-TOMB-VS-DATA-20261204：墓碑必须比服务器上这一天更新才允许删，
+                        # 否则旧标签页/旧快照的墓碑会删掉别人刚录入的数据（项目 35 丢 04/12 的根因）。
+                        if _tomb_beats(_dv, _pre_key.get(_dk), _srv_fb):
                             _merged.pop(_dk, None)
+                        else:
+                            # 墓碑比数据旧 = 无效墓碑，顺手丢掉，免得以后又删
+                            try:
+                                if isinstance(payload.get(_key + "Deleted"), dict):
+                                    payload[_key + "Deleted"].pop(_dk, None)
+                                    if not payload[_key + "Deleted"]:
+                                        payload.pop(_key + "Deleted", None)
+                            except Exception:
+                                pass
+                            _dirty = True
                 if _merged and _merged != payload.get(_key):
                     payload[_key] = _merged
                     _dirty = True
+            # ★PROD-TOMB-VS-DATA-20261204：给本次落库的每天打「写入时间」_at，
+            # 以后删除墓碑必须比它新才生效 → 旧快照再也删不掉新录入的这一天。
+            try:
+                _nowms = 0
+                try:
+                    _nowms = float(payload.get("__savedAt") or 0)
+                except Exception:
+                    _nowms = 0
+                if _nowms <= 0:
+                    _nowms = time.time() * 1000
+                for _key2 in ("production", "workers"):
+                    _m2 = payload.get(_key2)
+                    if not isinstance(_m2, dict):
+                        continue
+                    _pre2 = _pre.get(_key2) if isinstance(_pre.get(_key2), dict) else {}
+                    for _d2, _r2 in list(_m2.items()):
+                        if not isinstance(_r2, dict):
+                            continue
+                        _old2 = _pre2.get(_d2) if isinstance(_pre2.get(_d2), dict) else {}
+                        _a2 = {_k2: _v2 for _k2, _v2 in _r2.items() if _k2 != "_at"}
+                        _b2 = {_k2: _v2 for _k2, _v2 in _old2.items() if _k2 != "_at"}
+                        if _a2 != _b2 or not _r2.get("_at"):
+                            _r2["_at"] = _nowms
+                            _dirty = True
+            except Exception:
+                pass
             # 出库日明细：houseOut[house].outDaily 按日期并集
             _ho = payload.get("houseOut") or {}
             _ho_pre = _pre.get("houseOut") or {}

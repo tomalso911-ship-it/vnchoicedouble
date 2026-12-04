@@ -9145,6 +9145,7 @@ var WL_FLOW_IMG = {
         var dueYmd = (f && f.profile && f.profile.dueDate) || p.due_date || p.delivery_date;
         var due = dueYmd ? ymdToDmy(dueYmd) : '—';
         var produced = 0, delivered = 0;
+        prod_syncFinished(f);   /* ★PROD-FIN-SYNC-20261204：卡片产出数也按 production 重建后再取 */
         for(var s in (f.finished||{})){ produced += (+f.finished[s].produced||0); delivered += (+f.finished[s].delivered||0); }
         h += '<div class="prod-card" onclick="prod_open(\''+id+'\')" onmouseenter="prod_preloadFactory('+id+')">'
           + '<div class="pc-title">'+prod_esc(client)+(prov?' · '+prod_esc(prov):'')+'</div>'
@@ -13946,6 +13947,7 @@ var WL_FLOW_IMG = {
       });
     }
     function prod_tabE(f){
+      prod_syncFinished(f);   /* ★PROD-FIN-SYNC-20261204：进页先按 production 重建 finished（自检/汇总/统计口径一致） */
       var todayYmd = prod_today();
       var todayDmy = ymdToDmy(todayYmd);
       if(!PROD_PE_DRAFT || PROD_PE_DRAFT._cur !== PROD_CUR){ PROD_PE_DRAFT = prod_dailyDraftFor(todayDmy); }
@@ -14149,6 +14151,7 @@ var WL_FLOW_IMG = {
       if(tr) prod_eStatsRowClick(e, tr);
     }
     function prod_eStatsSection(f){
+      prod_syncFinished(f);   /* ★PROD-FIN-SYNC-20261204：统计前按 production 重建 finished，否则「当前生产总量」恒为 0 */
       var mm = prod_slatsMatrix(); var specKeys = Object.keys(mm.specs).sort(prod_specSortCmp);
       var fin = f.finished || {}; var hsp = prod_houseSpecProduced(f);
       var totalDemand = specKeys.reduce(function(s,k){ return s + (mm.specs[k].total||0); }, 0);
@@ -15215,6 +15218,20 @@ var WL_FLOW_IMG = {
         }
       }
       f.finished = fn;
+    }
+    /* ★PROD-FIN-SYNC-20261204（用户 2026-12-04：「历史产出有 5 片，生产统计/当前生产总量还是 0」）：
+       f.finished 以前只在「保存当日生产」时才重算，从服务器同步回来的项目 finished 是空的/旧的，
+       于是历史产出表有数据、生产统计和项目卡片却永远显示 0。
+       渲染前统一按 production 重建一次（没有生产记录的项目不重建，避免清掉历史 finished）。 */
+    function prod_syncFinished(f){
+      try{
+        if(!f) return f;
+        var p = f.production || {}, n = 0;
+        for(var k in p){ if(p.hasOwnProperty(k)){ n++; break; } }
+        if(!n) return f;
+        prod_recomputeFinished(f);
+      }catch(e){}
+      return f;
     }
     /* ★PE-HIST-UI-20261108：历史产出表鼠标悬停「十字高亮」（整行 + 整列，淡黄）。
        document 级委托只绑一次，表格重渲染后依然有效；每次移动只操作同类名的少量单元格。 */
