@@ -6950,6 +6950,8 @@ var WL_FLOW_IMG = {
       .pe-hist td.pe-col-photo .inst-photo-count.has-photos{background:#FFEB3B;color:#333;border:1px solid #FBC02D;}
       .pe-hist td.pe-col-photo .inst-photo-count.has-photos:hover{background:#FDD835;color:#000;}
       .pe-edit-hint, .inst-edit-hint{font-size:12px;color:#1E90FF;background:#eef6ff;border:1px dashed #1E90FF;border-radius:6px;padding:2px 8px;line-height:1.6;white-space:nowrap;}
+      /* ★PROD-AUTOSAVE-20261204：每日生产「自动保存」状态小字 */
+      .pe-autosave-hint{font-size:11px;color:#8a9099;white-space:nowrap;margin-right:8px;}
       .pe-wx-mini{padding:6px 10px;gap:2px;}
       .pe-lines{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch;}
       @media (max-width:640px){ .pe-lines{grid-template-columns:1fr;} }
@@ -7340,8 +7342,21 @@ var WL_FLOW_IMG = {
     function prod_startProdYmd(f){
       f = f || prod_get(PROD_CUR);
       var d = (f && (f.prepEnd || f.planStart));
-      if(d) return dmyToYmd(d); /* 兼容存储为 DD-MM-YYYY 或 YYYY-MM-DD */
-      return prod_today();
+      var t = prod_today();
+      if(d){
+        var s = dmyToYmd(d); /* 兼容存储为 DD-MM-YYYY 或 YYYY-MM-DD */
+        if(s){
+          /* ★PROD-SELFCHECK-20261204（重要）：如果「开始生产日期」被填成了未来日期（排产改期、
+             手填错、导入错），旧逻辑会让整个「每日生产」页静默失效 ——
+             保存被日期区间守卫直接 return、历史产出被同一个 start 全部过滤成空表，
+             用户看到的就是"刚录入的数据不见了、页面空白"，而且【没有任何报错】。
+             这里不修改存值（A 概况里仍是用户填的值），只把上限收到今天：
+             保证今天及以前的数据永远可以保存和显示，绝不放过未来日期。 */
+          if(t && s > t) return t;
+          return s;
+        }
+      }
+      return t;
     }
     /* 小型确认气泡：贴在触发按钮旁边，三语，经典红/灰按钮 */
     function prod_confirmPopover(btn, opts, onOk){
@@ -7771,14 +7786,17 @@ var WL_FLOW_IMG = {
       }catch(_){}
       try{ if(window.__PROD_PUSH_QUEUE && window.__PROD_PUSH_QUEUE[f.id]) delete window.__PROD_PUSH_QUEUE[f.id]; }catch(_){}
       try {
+        try{ window.__PROD_LAST_PUSH = { id:f.id, at:Date.now(), result:'sending' }; }catch(_){}
         var _p = fetch('/api/prod-factory/'+encodeURIComponent(f.id), { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ requester:me, data:f }) });
         /* 上传失败时至少给一次可见提示（原先完全静默，用户会以为"保存了"，但服务端其实没收到） */
         return _p.then(function(r){
           /* ★ 服务器判定本次快照为回退：已保留服务器更完整的版本并原样回传（HTTP 200 + stale）。
              这里把服务器版本合并回本地并重渲染，消除控制台红报与反复提示，且不丢本地新增。 */
           if(r && r.ok){
+            try{ window.__PROD_LAST_PUSH = { id:f.id, at:Date.now(), result:'ok' }; }catch(_){}
             return r.clone().json().then(function(j){
               if(j && j.stale && j.data){
+                try{ window.__PROD_LAST_PUSH = { id:f.id, at:Date.now(), result:'stale(kept server)' }; }catch(_){}
                 try{ console.log('[prod_pushToServer] 服务器数据更完整，已用服务器版本合并回本地'); }catch(_){}
                 try{
                   var _local = (typeof PROD_MEM!=='undefined' && PROD_MEM[f.id]) || null;
@@ -7844,11 +7862,15 @@ var WL_FLOW_IMG = {
                 }
               }catch(_){}
             } else {
+              try{ window.__PROD_LAST_PUSH = { id:f.id, at:Date.now(), result:'HTTP '+r.status }; }catch(_){}
               prod_serverWarn('HTTP '+r.status);
             }
           }
           return r;
-        }, function(e){ prod_serverWarn(e && (e.message||'network')); });
+        }, function(e){
+          try{ window.__PROD_LAST_PUSH = { id:f.id, at:Date.now(), result:'network: ' + (e && (e.message||'error')) }; }catch(_){}
+          prod_serverWarn(e && (e.message||'network'));
+        });
       } catch(e){ return Promise.resolve(); }
     }
     /* ★PROD-PUSHQ-20261204：把「同步期间被排队」的保存补发出去。
@@ -13975,7 +13997,8 @@ var WL_FLOW_IMG = {
         + '<div class="pe-card-head"><div class="pe-card-title">'+pt('lbl_daily_common')+'</div>'
         +   '<div class="pe-card-actions"><div class="pe-daytotal">'+pt('thr_total_pcs')+'：<b id="pe_daytotal">'+prod_fmtNum(dayTotal)+'</b>'+pt('thr_pcs')+'</div>'
         +   (PROD_PE_EDIT_MODE
-        ?     '<button class="prod-btn" type="button" onclick="prod_saveProduction()">'+pt('btn_save_prod')+'</button>'
+        ?     '<span id="pe_autosave_hint" class="pe-autosave-hint">'+prod_dailyAutoSaveHintText()+'</span>'
+              + '<button class="prod-btn" type="button" onclick="prod_saveProduction()">'+pt('btn_save_prod')+'</button>'
               + '<span class="pe-edit-hint">'+pt('pe_dblclick_hint')+'</span>'
         :     '<button class="prod-btn" type="button" onclick="prod_dailyEnterEditMode()">'+pt('op_edit')+'</button>')+'</div></div>'
         + '<div class="pe-common-body">'
@@ -14021,6 +14044,7 @@ var WL_FLOW_IMG = {
       h += '<div class="prod-sec-title" style="border-color:#6c757d;display:flex;align-items:center;justify-content:space-between;gap:10px;">'
         + '<span>'+pt('sec_history')+'</span>'
         + '<button class="prod-btn mini'+(PROD_HIST_HIDEZERO?' on':'')+'" type="button" onclick="prod_toggleHistZero()">'+(PROD_HIST_HIDEZERO?pt('hist_show_all'):pt('hist_hide_zero'))+'</button></div>';
+      h += prod_dailySelfCheckHtml(f);
       h += prod_dailyHistoryTable(f, specs);
       h += prod_eStatsSection(f);
       setTimeout(prodAutoBackfillWeatherE, 0);
@@ -15025,6 +15049,8 @@ var WL_FLOW_IMG = {
       var fmt=prod_fmtNum(v);
       if(inp.value!==fmt){ inp.value=fmt; }
       prod_dailyRefreshTotals();
+      /* ★PROD-AUTOSAVE-20261204：停手 2.5 秒自动落库 + 自动推送，忘点保存也不会丢 */
+      try{ prod_dailyAutoSaveSoon(); }catch(e){}
     }
     function prod_dailyRefreshTotals(){
       var specs = prod_dailySpecs(); var N = prod_lineCount();
@@ -15043,6 +15069,71 @@ var WL_FLOW_IMG = {
       var per={}; prod_lineAddQty(line,per); var total=0; specs.forEach(function(s){ total+=(per[s]||0); });
       return pt('thr_total_pcs')+'：<b>'+prod_fmtNum(total)+pt('thr_pcs')+'</b>';
     }
+    /* 从当前草稿（PROD_PE_DRAFT）打包成一条"当日生产"记录。手动保存与自动保存共用，避免两套逻辑跑偏。 */
+    function prod_dailyBuildRec(d){
+      var rec = {
+        date: d,
+        holiday: prod_val('pe_holiday')||'no',
+        recorder: prod_loginUser(),
+        weatherAm: (PROD_PE_DRAFT&&PROD_PE_DRAFT.weatherAm)||null,
+        weatherPm: (PROD_PE_DRAFT&&PROD_PE_DRAFT.weatherPm)||null,
+        lines: {}
+      };
+      if(prodCaptureWeatherInto(rec,'weatherAm', d)){} else if(PROD_PE_DRAFT&&PROD_PE_DRAFT.weatherAm){ rec.weatherAm=PROD_PE_DRAFT.weatherAm; }
+      if(prodCaptureWeatherInto(rec,'weatherPm', d)){} else if(PROD_PE_DRAFT&&PROD_PE_DRAFT.weatherPm){ rec.weatherPm=PROD_PE_DRAFT.weatherPm; }
+      for(var n in PROD_PE_DRAFT.lines){ if(PROD_PE_DRAFT.lines.hasOwnProperty(n)){ var dl=PROD_PE_DRAFT.lines[n]; rec.lines[n]={ houses:(dl.houses||[]).slice(), qty:JSON.parse(JSON.stringify(dl.qty||{})), qtyDetail:JSON.parse(JSON.stringify(dl.qtyDetail||{})) }; } }
+      return rec;
+    }
+    /* ★PROD-AUTOSAVE-20261204：今天录入的数量，停手 2.5 秒后自动落库（并推送）。
+       用户 2026-12-04 反复报「录入后历史产出空白」，而服务器日志显示那段时间【一次 PUT 都没有】——
+       也就是数据根本没离开浏览器。无论是"忘点保存"还是"点了没生效"，这一层都能兜住：
+       只要数量框里有数字（且是今天），就一定会存下来、一定会推到服务器。
+       特点：不重渲染（不会让正在输入的框失焦）、不弹提示（只更新一个小字提示）。 */
+    var PROD_AUTOSAVE_T = null;
+    function prod_dailyAutoSaveHintText(){
+      try{
+        if(window.__PROD_AUTOSAVE_AT){
+          var t = new Date(window.__PROD_AUTOSAVE_AT);
+          return i18nTip('已自动保存 ' + ('0'+t.getHours()).slice(-2) + ':' + ('0'+t.getMinutes()).slice(-2),
+                         'Auto-saved ' + ('0'+t.getHours()).slice(-2) + ':' + ('0'+t.getMinutes()).slice(-2),
+                         'Đã tự lưu ' + ('0'+t.getHours()).slice(-2) + ':' + ('0'+t.getMinutes()).slice(-2));
+        }
+      }catch(e){}
+      return i18nTip('改动会自动保存', 'Changes are auto-saved', 'Thay đổi được tự lưu');
+    }
+    function prod_dailyAutoSaveSoon(){
+      try{ if(PROD_AUTOSAVE_T) clearTimeout(PROD_AUTOSAVE_T); }catch(e){}
+      PROD_AUTOSAVE_T = setTimeout(function(){ try{ prod_dailyAutoSaveNow(); }catch(e){} }, 2500);
+    }
+    function prod_dailyAutoSaveNow(){
+      var f = prod_get(PROD_CUR); if(!f || !PROD_PE_DRAFT) return false;
+      var d = prod_dmy(PROD_PE_DRAFT.date || prod_val('pe_date') || ymdToDmy(prod_today()));
+      if(!d) return false;
+      /* 只自动保存「今天」：历史日期的编辑仍然由用户显式点保存（避免误改历史记录） */
+      if(prod_ymd(d) !== prod_today()) return false;
+      /* 没有任何数量就不写，避免凭空空记录 */
+      var any = 0;
+      for(var n in (PROD_PE_DRAFT.lines||{})){
+        if(!PROD_PE_DRAFT.lines.hasOwnProperty(n)) continue;
+        var q = PROD_PE_DRAFT.lines[n].qty || {};
+        for(var s in q){ if(q.hasOwnProperty(s)) any += (+q[s]||0); }
+      }
+      if(!(any > 0)) return false;
+      var rec = prod_dailyBuildRec(d);
+      f.production = f.production || {};
+      f.production[d] = rec;
+      /* 与手动保存一致：写入即清墓碑，重新录入必须能覆盖历史删除 */
+      try{
+        if(f.productionDeleted && f.productionDeleted[d]){ delete f.productionDeleted[d]; if(!Object.keys(f.productionDeleted).length) delete f.productionDeleted; }
+      }catch(e){}
+      prod_recomputeFinished(f);
+      prod_save(f);
+      window.__PROD_AUTOSAVE_AT = Date.now();
+      try{ window.__PROD_LAST_SAVE = { date:d, specs:Object.keys(PROD_PE_DRAFT.lines[1] ? (PROD_PE_DRAFT.lines[1].qty||{}) : {}).length, qty:any, at:Date.now(), auto:true }; }catch(e){}
+      var hint = document.getElementById('pe_autosave_hint');
+      if(hint) hint.textContent = prod_dailyAutoSaveHintText();
+      return true;
+    }
     function prod_saveProduction(){
       var f = prod_get(PROD_CUR);
       var d = prod_dmy(prod_val('pe_date')||ymdToDmy(prod_today()));
@@ -15060,17 +15151,7 @@ var WL_FLOW_IMG = {
           'Chưa lưu: ngày phải nằm giữa ngày bắt đầu sản xuất và hôm nay (' + ymdToDmy(start) + ' ~ ' + ymdToDmy(prod_today()) + ').')); }catch(_){}
         return;
       }
-      var rec = {
-        date: d,
-        holiday: prod_val('pe_holiday')||'no',
-        recorder: prod_loginUser(),
-        weatherAm: (PROD_PE_DRAFT&&PROD_PE_DRAFT.weatherAm)||null,
-        weatherPm: (PROD_PE_DRAFT&&PROD_PE_DRAFT.weatherPm)||null,
-        lines: {}
-      };
-      if(prodCaptureWeatherInto(rec,'weatherAm', d)){} else if(PROD_PE_DRAFT&&PROD_PE_DRAFT.weatherAm){ rec.weatherAm=PROD_PE_DRAFT.weatherAm; }
-      if(prodCaptureWeatherInto(rec,'weatherPm', d)){} else if(PROD_PE_DRAFT&&PROD_PE_DRAFT.weatherPm){ rec.weatherPm=PROD_PE_DRAFT.weatherPm; }
-      for(var n in PROD_PE_DRAFT.lines){ if(PROD_PE_DRAFT.lines.hasOwnProperty(n)){ var dl=PROD_PE_DRAFT.lines[n]; rec.lines[n]={ houses:(dl.houses||[]).slice(), qty:JSON.parse(JSON.stringify(dl.qty||{})), qtyDetail:JSON.parse(JSON.stringify(dl.qtyDetail||{})) }; } }
+      var rec = prod_dailyBuildRec(d);
       f.production = f.production||{};
       f.production[d] = rec;
       /* ★PROD-REVIVE-20261204（用户 2026-12-04：「刚录入的每日生产数据看不到、甚至空白、其他用户也没看到」）：
@@ -15166,6 +15247,44 @@ var WL_FLOW_IMG = {
       }, true);
       document.addEventListener('scroll', function(){ prod_xhClear(); }, true);
     }catch(e){}
+    /* ★PROD-SELFCHECK-20261204：每日生产页顶部的一行「自检」，把"为什么看不到数据"直接写在界面上。
+       用户 2026-12-04 反复报「录入后历史产出还是空白」，远程无法看到他的浏览器状态，
+       这里把关键事实全部摊开：项目 / 开始生产日期 / 今天 / 本地产出天数 / 今天是否已存 /
+       上次保存了什么 / 上次推送结果。任何一环断了都能一眼看出。 */
+    function prod_dailySelfCheckHtml(f){
+      try{
+        var today = prod_today();
+        var start = prod_startProdYmd(f);
+        var rawStart = (f && (f.prepEnd || f.planStart)) ? (dmyToYmd(f.prepEnd || f.planStart) || '') : '';
+        var tk = ymdToDmy(today);
+        var prod = (f && f.production) || {};
+        var nAll = Object.keys(prod).length;
+        var hasToday = !!prod[tk];
+        var last = window.__PROD_LAST_SAVE || null;
+        var push = window.__PROD_LAST_PUSH || null;
+        var future = !!(rawStart && today && rawStart > today);
+        var items = [];
+        items.push(i18nTip('项目 ', 'Project ', 'Dự án ') + (PROD_CUR || '—'));
+        items.push(i18nTip('开始生产 ', 'Start ', 'Bắt đầu ') + ymdToDmy(start));
+        items.push(i18nTip('今天 ', 'Today ', 'Hôm nay ') + tk);
+        items.push(i18nTip('本地产出 ', 'Local days ', 'Ngày cục bộ ') + nAll + i18nTip(' 天', ' day(s)', ' ngày'));
+        items.push(i18nTip('今天记录：', 'Today: ', 'Hôm nay: ') + (hasToday ? i18nTip('已保存', 'saved', 'đã lưu') : i18nTip('未保存', 'not saved', 'chưa lưu')));
+        items.push(i18nTip('上次保存 ', 'Last save ', 'Lần lưu cuối ') + (last ? (last.date + ' / ' + last.specs + i18nTip('规格', ' spec', ' quy cách') + ' / ' + prod_fmtNum(last.qty) + i18nTip('片', ' pcs', ' tấm')) : '—'));
+        items.push(i18nTip('上次推送 ', 'Last push ', 'Lần gửi cuối ') + (push ? (push.result || 'ok') : '—'));
+        var h = '<div class="prod-selfcheck" style="margin:6px 0 8px;padding:6px 10px;border-radius:6px;font-size:12px;line-height:1.6;'
+          + 'background:' + (future ? '#fff3cd' : '#f5f7fa') + ';border:1px solid ' + (future ? '#e0b800' : '#dfe3e8') + ';color:#444;">'
+          + '<b>' + i18nTip('自检', 'Self-check', 'Tự kiểm') + '：</b>' + prod_esc(items.join(' · '));
+        if(future){
+          h += '<div style="margin-top:4px;color:#a06000;font-weight:600;">'
+            + prod_esc(i18nTip('⚠ 「开始生产日期」(' + ymdToDmy(rawStart) + ') 被填成了未来日期，以前会导致今天的数据既不能保存也不显示（现已自动放宽到今天，但请到 A 概况把它改成今天或更早）',
+              '⚠ The production start date (' + ymdToDmy(rawStart) + ') is in the future; this used to block saving/displaying today\'s data (now relaxed to today, but please correct it in tab A).',
+              '⚠ Ngày bắt đầu sản xuất (' + ymdToDmy(rawStart) + ') ở tương lai; trước đây chặn lưu/hiển thị sản lượng hôm nay (nay đã nới về hôm nay, nhưng hãy sửa ở tab A).'))
+            + '</div>';
+        }
+        h += '</div>';
+        return h;
+      }catch(e){ return ''; }
+    }
     function prod_dailyHistoryTable(f, specs){
       /* [安全·不再静默删数据] 旧实现会把所有早于「开始生产日期」的历史产出 delete 掉并 prod_save
          推送到服务端：一旦开始生产日期(prepEnd/planStart)变动，用户已录入的产出就会被永久删除。
@@ -15200,13 +15319,15 @@ var WL_FLOW_IMG = {
       });
       h += '<th class="pe-col-total">'+pt('thr_total_pcs')+'</th><th class="pe-col-photo">'+pt('prod_lbl_photos')+'</th><th class="pe-col-act">'+pt('op_actions')+'</th></tr></thead><tbody>';
       if(!rows.length){
-        var _emptyTxt = '—';
+        var _emptyTxt = i18nTip('本机还没有任何产出记录 —— 先点上面的「猪舍胶囊」，再点「规格胶囊」，在出现的数量框里填数字，然后点「保存当日生产」',
+          'No output record on this device yet — click a house chip above, then a spec chip, type the quantity, then click "Save production for today".',
+          'Chưa có bản ghi sản lượng trên máy này — bấm chuồng ở trên, rồi bấm quy cách, nhập số lượng, rồi bấm "Lưu sản xuất hôm nay".');
         if(_hiddenByStart > 0){
           _emptyTxt = i18nTip('库里已有 ' + _hiddenByStart + ' 天的产出记录，但都早于「开始生产日期」(' + ymdToDmy(start) + ')，因此不在本表显示（数据没有丢）',
             _hiddenByStart + ' day(s) of output exist but are earlier than the production start date (' + ymdToDmy(start) + '), so they are hidden here (data is not lost).',
             'Có ' + _hiddenByStart + ' ngày sản lượng nhưng sớm hơn ngày bắt đầu sản xuất (' + ymdToDmy(start) + ') nên không hiển thị ở đây (dữ liệu không mất).');
         }
-        h += '<tr><td colspan="'+(disp.length+9)+'">'+prod_esc(_emptyTxt)+'</td></tr>';
+        h += '<tr><td colspan="'+(disp.length+9)+'" style="text-align:left;padding:8px 10px;color:#666;">'+prod_esc(_emptyTxt)+'</td></tr>';
       }
       rows.forEach(function(r, idx){
         var d=r.d, rec=r.rec, per=r.per;
