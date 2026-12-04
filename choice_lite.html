@@ -7110,6 +7110,11 @@ var WL_FLOW_IMG = {
     var PROD_WORKER_DEFAULTS = { manager:1, machinist:1, welder:3, forklift:1, loader:0, mixer:1, press:4, repair:8, cook:1, temp:0, keeper:0 };
     var PROD_TABS = [['A','工厂概况'],['B','生产计划'],['C','人员(日)'],['D','原料库存'],['E','每日生产'],['H','入库与出库'],['F','设备与故障']];
     var PROD_CUR = null;
+    /* ★PERM-HIDE-STRICT-20261204（用户 2026-12-04）：把「当前项目 id」暴露给权限层。
+       applyProdPerms 在全局作用域，而 PROD_CUR 在本模块闭包里 → 旧代码
+       `typeof PROD_CUR !== 'undefined'` 恒为 false → pid 永远 null →
+       _applyTabGroupPerms 直接 return，于是「设成隐藏的页签」根本没被藏掉。 */
+    window.__prodCurId = function(){ return (PROD_CUR && PROD_CUR.id !== undefined) ? PROD_CUR.id : (PROD_CUR || null); };
     var PROD_OUT_JUMP_KEY = ''; /* 从表格分析「出库后移动至猪舍」跳入区域分布弹窗时，需高亮圈出的房舍 key（house#idx） */
     var PROD_ACTIVE_TAB = 'A';
     var PROD_F_SUBTAB = 'list'; /* F 设备与故障：子标签 list=配置清单&故障报备 / chart=设备故障图标报告 */
@@ -9326,6 +9331,19 @@ var WL_FLOW_IMG = {
     }
     if(!window.__prodFitBound){ window.__prodFitBound = true; window.addEventListener('resize', function(){ var p = prod_el('prod-tabs'); if(p) prod_fitTabs(); }); }
     function prod_renderTabs(active){
+      /* ★PERM-HIDE-TAB-20261204：目标页签被设成「隐藏」→ 自动落到第一个可见页签。
+         否则程序化跳转（安装页「快速录入」等）会把隐藏页签的数据整块渲染出来。 */
+      try{
+        if (typeof permLvProj === 'function'){
+          var _pidT = _curPid(PROD_CUR);
+          if (_pidT !== null && permLvProj(_pidT, 'prod_' + active) === 'hide'){
+            for (var _ti=0;_ti<PROD_TABS.length;_ti++){
+              var _tk = PROD_TABS[_ti][0];
+              if (permLvProj(_pidT, 'prod_' + _tk) !== 'hide'){ active = _tk; break; }
+            }
+          }
+        }
+      }catch(e){}
       PROD_ACTIVE_TAB = active;
       var box = prod_el('prod-tabs'); var h = '';
       var missingCCount = prod_tabCMissingCount();
@@ -44596,6 +44614,8 @@ function _applyTabGroupPerms(tabBoxSel, bodySel, tabSel, pid, keyFn){
   //   否则启动/切视图时以 pid=null 跑一遍就会把所有标签永久 display:none。
   if (pid === null || pid === undefined || pid === '') return 'view';
   var tabs = document.querySelectorAll(tabBoxSel + ' ' + tabSel);
+  /* 页签还没渲染（列表页 / 刚切换视图）→ 不动，避免把空标签条和内容区误藏 */
+  if (!tabs.length) return 'view';
   var firstVis = null;
   for (var i=0;i<tabs.length;i++){
     var k = tabs[i].getAttribute('data-key');
@@ -44605,6 +44625,18 @@ function _applyTabGroupPerms(tabBoxSel, bodySel, tabSel, pid, keyFn){
     _hideEl(tabs[i], hide);
     if (!hide && !firstVis) firstVis = k;
   }
+  /* ★PERM-HIDE-ALL-20261204（用户 2026-12-04：设成隐藏就看不见）：
+     该组页签【全部】被隐藏时，只藏页签是不够的 —— 页签下面仍然显示上一次渲染的工作区域内容
+     （表格/卡片/图表）。这里把「页签条 + 内容区」整体隐藏；权限放宽后自动恢复。 */
+  var _strip = document.querySelector(tabBoxSel);
+  var _bodyEl = document.querySelector(bodySel);
+  if (!firstVis){
+    _hideEl(_strip, true);
+    if (_bodyEl) _bodyEl.style.display = 'none';
+    return 'hide';
+  }
+  _hideEl(_strip, false);
+  if (_bodyEl && _bodyEl.style.display === 'none') _bodyEl.style.display = '';
   try{
     var act = document.querySelector(tabBoxSel + ' ' + tabSel + '.active');
     if (act && act.style.display === 'none'){
@@ -44642,8 +44674,18 @@ function applyWorklogPerms(){
   var pid = _curPid(typeof WL_CUR !== 'undefined' ? WL_CUR : null);
   _applyTabGroupPerms('#wl-tabs', '#wl-tab-body', '.wl-tab', pid, function(k){ return k === 'daily' ? 'wl_daily' : 'wl_mywork'; });
 }
+function _curProdPid(){
+  try{ if (typeof window.__prodCurId === 'function') return _curPid(window.__prodCurId()); }catch(e){}
+  try{ return _curPid(typeof PROD_CUR !== 'undefined' ? PROD_CUR : null); }catch(e){}
+  return null;
+}
+function _curInstPid(){
+  try{ if (typeof window.__instCurId === 'function') return _curPid(window.__instCurId()); }catch(e){}
+  try{ return _curPid(typeof INST_CUR !== 'undefined' ? INST_CUR : null); }catch(e){}
+  return null;
+}
 function applyProdPerms(){
-  var pid = _curPid(typeof PROD_CUR !== 'undefined' ? PROD_CUR : null);
+  var pid = _curProdPid();
   var lv = _applyTabGroupPerms('#prod-tabs', '#prod-tab-body', '.prod-tab', pid, function(k){ return 'prod_' + k; });
   // 「提交收货单」按钮：选项 hide / approve —— 未开启即隐藏（用户给的定位路径，尽力而为）
   try{
@@ -44656,8 +44698,8 @@ function applyProdPerms(){
   return lv;
 }
 function applyInstPerms(){
-  var pid = _curPid(typeof INST_CUR !== 'undefined' ? INST_CUR : null);
-  _applyTabGroupPerms('#inst-tabs', '#inst-tab-body', '.prod-tab', pid, function(k){ return 'inst_' + k; });
+  var pid = _curInstPid();
+  return _applyTabGroupPerms('#inst-tabs', '#inst-tab-body', '.prod-tab', pid, function(k){ return 'inst_' + k; });
 }
 function applyNewPermUI(){
   try{ applyWonPerms(); }catch(e){}
@@ -44722,6 +44764,40 @@ function _myCommonLevel(key, defVal){
   }catch(e){}
   return defVal;
 }
+// ★PERM-HIDE-NAV-20261204（用户 2026-12-04 明确要求：设成「隐藏」＝界面里根本看不到）：
+//   生产管理 / 安装管理 / 工作日志 / 资料库 这四个入口此前【从不看权限】——
+//   即使把 prod_A..F、inst_A..C 全部设成「隐藏」，顶栏按钮仍然在，点进去还能看到工作区域。
+//   现在按「按项目授权」聚合：只要还有任一项目里该类模块不是 hide（全局模板或单项目覆盖），
+//   入口才显示；全部 hide → 入口直接不渲染（不是灰掉）。
+function _anyProjModVisible(keys){
+  try{
+    var p = _myPermsObj();
+    var tpl = (p && p.proj_default && typeof p.proj_default === 'object') ? p.proj_default : null;
+    var pr  = (p && p.projects && typeof p.projects === 'object') ? p.projects : null;
+    var hasCfg = false;
+    if (tpl && Object.keys(tpl).length) hasCfg = true;
+    if (pr && Object.keys(pr).length) hasCfg = true;
+    // 该账号从未下发过任何按项目配置（老账号/模板缺失）→ 保持旧行为，不整片藏掉入口
+    if (!hasCfg) return true;
+    for (var i = 0; i < keys.length; i++){
+      var k = keys[i];
+      if (tpl && tpl[k] !== undefined){
+        var tl = permLvNorm4(tpl[k]);
+        if (tl && tl !== 'hide') return true;
+      }
+      if (pr){
+        for (var pid in pr){
+          var o = pr[pid];
+          if (!o || typeof o !== 'object' || o[k] === undefined) continue;
+          var ol = permLvNorm4(o[k]);
+          if (ol && ol !== 'hide') return true;
+        }
+      }
+    }
+  }catch(e){}
+  return false;
+}
+window._anyProjModVisible = _anyProjModVisible;
 function viewAllowed(name){
   if (typeof authUser === 'undefined' || !authUser) return false;
   // ★PERM-CONTRACT-20261110：取消 _isSuperUser 包裹 —— 所有账号（含 tom/admin/cuong/james）
@@ -44731,6 +44807,11 @@ function viewAllowed(name){
   if (name === 'finance'   && _myCommonLevel('fin_vn','view')   === 'hide'
                            && _myCommonLevel('fin_cn','view')   === 'hide'
                            && _myCommonLevel('fin_rest','view') === 'hide') return false;
+  // ★PERM-HIDE-NAV-20261204：四个「按项目授权」的入口同样遵循隐藏
+  if (name === 'production' && !_anyProjModVisible(['prod_A','prod_B','prod_C','prod_D','prod_E','prod_F','prod_H'])) return false;
+  if (name === 'install'    && !_anyProjModVisible(['inst_A','inst_B','inst_C'])) return false;
+  if (name === 'worklog'    && !_anyProjModVisible(['wl_daily','wl_mywork'])) return false;
+  if (name === 'library'    && !_anyProjModVisible(['lib','contract'])) return false;
   if (name === 'approvals' && !_anyProjApproval()) return false;
   if (name === 'equity'    && _myCommonLevel('eq_data','view')     === 'hide'
                            && _myCommonLevel('eq_holders','view')  === 'hide'
@@ -47492,6 +47573,14 @@ function applyAllPermVisibility(){
   if (typeof fitTopbarFonts === 'function') {
     setTimeout(fitTopbarFonts, 0);
   }
+  /* ★PERM-HIDE-NAV-20261204：当前停在被隐藏的视图上 → 立刻跳走，不留一个空白的「工作区域」。
+     （权限被改成隐藏后实时生效，不需要用户手动刷新或重新登录） */
+  try{
+    var _cvNow = window.currentView;
+    if (_cvNow && typeof viewAllowed === 'function' && !viewAllowed(_cvNow) && typeof switchView === 'function'){
+      switchView(_cvNow);   // switchView 内部会回退到最近一个可见视图
+    }
+  }catch(e){}
 }
 // 列表行内按钮按权限隐藏（bid→选择器映射）
 function applyRowPerms(tbodyId, map){
@@ -61129,10 +61218,17 @@ function switchView(name) {
   try { if (!window.__VIEW_JUMPING && window.__VIEW_BACK) window.__VIEW_BACK = null; } catch (e) {}
   // 权限拦截：目标视图无权限时回退到最近一个可见视图
   if (!viewAllowed(name)) {
-    var _fallback = ['crm','won','lost'].find(function(v){ return viewAllowed(v); }) || null;
+    /* ★PERM-HIDE-NAV-20261204：回退目标也要按权限真实可见性挑，
+       否则「生产管理已隐藏」的用户会被硬切到另一个同样被隐藏的视图（表现为白屏/无权限却进得去）。 */
+    var _fallback = null;
+    var _tryViews = ['dashboard','won','crm','lost','worklog','production','install','finance','library','equity','approvals'];
+    for (var _fi=0; _fi<_tryViews.length; _fi++){
+      var _fv = _tryViews[_fi];
+      if (_fv !== name && viewAllowed(_fv)) { _fallback = _fv; break; }
+    }
     if (!_fallback) {
-      // 兜底：所有业务视图都不可见（极端情况），强切 Won 避免空白页
-      _fallback = 'won';
+      // 兜底：所有视图都不可见（极端情况），强切 Dashboard 避免空白页
+      _fallback = 'dashboard';
     }
     if (name !== _fallback) {
       showToast((T().empty && T().empty.user_view_denied) || '无权限：该视图/模块已被限制');
@@ -83239,6 +83335,9 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     return (+raw||0);
   }
   var INST_CUR = null, INST_ACTIVE_TAB = 'A', INST_TABC_SELDATE = '';
+  /* ★PERM-HIDE-STRICT-20261204：同生产模块——把当前项目 id 暴露给全局权限层，
+     否则 applyInstPerms 拿不到 INST_CUR，安装页签的「隐藏」永远不生效。 */
+  window.__instCurId = function(){ return (INST_CUR && INST_CUR.id !== undefined) ? INST_CUR.id : (INST_CUR || null); };
   var INST_CHARTS = [];
   var INST_ZONE_MAX = 12;
   /* [锁死] 安装 Tab C 只读/编辑模式（2026-10-06）：true=编辑（显示输入框），false=只读（已保存日期默认折叠）。 */
@@ -83754,6 +83853,18 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
   }
   window.inst_gotoTab = inst_gotoTab;
   function inst_renderTabs(active){
+    /* ★PERM-HIDE-TAB-20261204：同生产模块——隐藏的页签绝不能被程序化跳转渲染出来 */
+    try{
+      if (typeof permLvProj === 'function'){
+        var _pidT = _curPid(INST_CUR);
+        if (_pidT !== null && permLvProj(_pidT, 'inst_' + active) === 'hide'){
+          for (var _ti=0;_ti<INST_TABS.length;_ti++){
+            var _tk = INST_TABS[_ti][0];
+            if (permLvProj(_pidT, 'inst_' + _tk) !== 'hide'){ active = _tk; break; }
+          }
+        }
+      }
+    }catch(e){}
     INST_ACTIVE_TAB = active;
     var box = inst_el('inst-tabs'); if(!box) return;
     var cMiss = inst_tabCMissingCount();
