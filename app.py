@@ -8013,6 +8013,123 @@ def _merge_date_map(base, other):
     return res
 
 
+# ★PROD-PE-ENTRIES-UNION-20261204：每日生产改成「流水式多行」后，同一天的记录里有 entries[]。
+#   按日期并集只保住了「这一天」这个壳子：一个旧页面/旧标签页（内存里没有 entries）一保存，
+#   服务器上那一天的流水行就被整条覆盖掉 —— 历史产出看起来全空、生产统计也归 0，
+#   但底层数量还在（用户 2026-12-04「Ali 有权限却什么都看不到」的根因）。
+#   这里对同一天做「entries 按 at 并集 + 按 entries 重算 lines + finished 由 production 重算」。
+def _pe_entries(rec):
+    if not isinstance(rec, dict):
+        return []
+    ents = rec.get("entries")
+    if isinstance(ents, list) and ents:
+        return ents
+    lines = rec.get("lines")
+    if isinstance(lines, dict) and lines:
+        return [{"at": rec.get("_at") or rec.get("__at") or 0,
+                 "recorder": rec.get("recorder") or "",
+                 "holiday": rec.get("holiday") or "no",
+                 "lines": copy.deepcopy(lines)}]
+    return []
+
+
+def _pe_agg_lines(entries):
+    agg = {}
+    for e in entries or []:
+        lines = (e or {}).get("lines") or {}
+        if not isinstance(lines, dict):
+            continue
+        for n, line in lines.items():
+            if not isinstance(line, dict):
+                continue
+            dst = agg.setdefault(n, {"houses": [], "qty": {}, "qtyDetail": {}})
+            for h in (line.get("houses") or []):
+                h = str(h)
+                if h and h not in dst["houses"]:
+                    dst["houses"].append(h)
+            qty = line.get("qty") or {}
+            if isinstance(qty, dict):
+                for spec, v in qty.items():
+                    try:
+                        dst["qty"][spec] = int(dst["qty"].get(spec, 0)) + int(v or 0)
+                    except Exception:
+                        pass
+            qd = line.get("qtyDetail") or {}
+            if isinstance(qd, dict):
+                for spec, hs in qd.items():
+                    if not isinstance(hs, dict):
+                        continue
+                    d2 = dst["qtyDetail"].setdefault(spec, {})
+                    for h, v in hs.items():
+                        try:
+                            d2[str(h)] = int(d2.get(str(h), 0)) + int(v or 0)
+                        except Exception:
+                            pass
+    return agg
+
+
+def _pe_union_day(payload_day, server_day):
+    """同一天的 production 记录：entries 按 at 并集（payload 优先），lines 按 entries 重算。"""
+    if not isinstance(server_day, dict) or not isinstance(payload_day, dict):
+        return payload_day
+    srv_ents = _pe_entries(server_day)
+    pay_has_entries = isinstance(payload_day.get("entries"), list) and len(payload_day.get("entries") or []) > 0
+    pay_ents = _pe_entries(payload_day) if pay_has_entries else []
+    if not srv_ents:
+        return payload_day
+    if not pay_ents:
+        # 客户端这一天根本没带行（旧页面）→ 直接沿用服务器的流水
+        out = copy.deepcopy(payload_day)
+        out["entries"] = copy.deepcopy(srv_ents)
+        out["lines"] = _pe_agg_lines(out["entries"])
+        return out
+    def _ent_key(e):
+        # 内容指纹：同一条记录即使 at 被不同端重新打过，也不会重复堆两行
+        try:
+            body = json.dumps((e or {}).get("lines") or {}, ensure_ascii=False, sort_keys=True)
+        except Exception:
+            body = ""
+        return str((e or {}).get("at") or 0) + "|" + str((e or {}).get("recorder") or "") \
+            + "|" + hashlib.md5(body.encode("utf-8")).hexdigest()
+
+    merged = {}
+    for e in srv_ents:
+        if isinstance(e, dict):
+            merged[_ent_key(e)] = copy.deepcopy(e)
+    for e in pay_ents:
+        if isinstance(e, dict):
+            merged[_ent_key(e)] = copy.deepcopy(e)
+    out = copy.deepcopy(payload_day)
+    ents = sorted(merged.values(), key=lambda x: float((x or {}).get("at") or 0))
+    out["entries"] = ents
+    out["lines"] = _pe_agg_lines(ents)
+    return out
+
+
+def _pe_recompute_finished(prod, old_finished):
+    """由 production 重算 finished.produced，delivered 保留旧值。"""
+    fin = {}
+    for _day, rec in (prod or {}).items():
+        if not isinstance(rec, dict):
+            continue
+        for _ln, line in (rec.get("lines") or {}).items():
+            if not isinstance(line, dict):
+                continue
+            for spec, v in (line.get("qty") or {}).items():
+                try:
+                    fin.setdefault(spec, {"produced": 0, "delivered": 0})["produced"] += int(v or 0)
+                except Exception:
+                    pass
+    if isinstance(old_finished, dict):
+        for spec, v in old_finished.items():
+            if spec in fin:
+                try:
+                    fin[spec]["delivered"] = int((v or {}).get("delivered") or 0)
+                except Exception:
+                    pass
+    return fin
+
+
 # ★PROD-REVIVE-20261204：删除墓碑（productionDeleted / workersDeleted 等）只认带时间戳、
 # 且 7 天内的。历史客户端把墓碑写成 1（无时间戳），这种永久墓碑会让某一天的数据【永远】
 # 被并集合并删掉 —— 用户重新录入 → 其它设备/标签页一推送又被删 → 所有人都看不到
@@ -8271,6 +8388,32 @@ def api_prod_factory_put(pid):
                 if _merged and _merged != payload.get(_key):
                     payload[_key] = _merged
                     _dirty = True
+                # ★PROD-PE-ENTRIES-UNION-20261204：同一天的 production 记录再做「流水行(entries)并集」，
+                # 防止旧页面（内存里没有 entries）把服务器上的多行记录整条覆盖成 1 行/0 行。
+                if _key == "production":
+                    try:
+                        _pd = payload.get("production") or {}
+                        _sd = _pre.get("production") or {}
+                        _changed_pe = False
+                        for _dmy, _srv in _sd.items():
+                            _pay = _pd.get(_dmy)
+                            if not isinstance(_pay, dict):
+                                continue
+                            _u = _pe_union_day(_pay, _srv)
+                            if _u is not None and _u != _pay:
+                                _pd[_dmy] = _u
+                                _changed_pe = True
+                        if _changed_pe:
+                            payload["production"] = _pd
+                            _dirty = True
+                            print(f"[prod_factory PUT {pid}] entries-union restored rows for {sorted(_pd.keys())}")
+                        # finished 由 production 重算（旧页面推上来 finished 常常是空的 → 统计全 0）
+                        _fin_new = _pe_recompute_finished(_pd, _pre.get("finished"))
+                        if _fin_new != (payload.get("finished") or {}):
+                            payload["finished"] = _fin_new
+                            _dirty = True
+                    except Exception as _pe:
+                        print(f"[prod_factory PUT {pid}] entries-union warning: {_pe}")
             # ★PROD-TOMB-VS-DATA-20261204：给本次落库的每天打「写入时间」_at，
             # 以后删除墓碑必须比它新才生效 → 旧快照再也删不掉新录入的这一天。
             try:

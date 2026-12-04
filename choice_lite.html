@@ -9391,6 +9391,8 @@ var WL_FLOW_IMG = {
       if(key==='H' && PROD_OUT_EDIT){
         setTimeout(function(){ try{ prod_outInitEditWeather(); prod_outFocusEdit(); }catch(e){} }, 80);
       }
+      /* ★I18N-ATTR-20261204：页签重建后补一次属性本地化（title/placeholder 是硬编码中文） */
+      try{ if(window.__i18nLocalizeAttrs) setTimeout(function(){ try{ window.__i18nLocalizeAttrs(body); }catch(e){} }, 0); }catch(e){}
     }
     /* ★PERF-CHART-DEFER-20261108：把绘图推到「表格已经上屏」之后执行。
        ★不能用裸 setTimeout(0)：那仍会在下一帧之前跑，重的 canvas 绘制会把首帧一起推后
@@ -23859,7 +23861,11 @@ var PROD_EQUIP_FAULT_KB = {
         try { btn.setAttribute('aria-disabled', on ? 'false' : 'true'); } catch(e0){}
         btn.style.opacity = on ? '' : '.55';
         btn.style.cursor = 'pointer';
-        btn.title = (undo ? '撤销' : '恢复') + '（' + n + '/' + FIN_UNDO_MAX + '）';
+        /* ★I18N-BTN-20261204：按钮 title 必须三语，不能硬编码中文（英文界面会冒出中文） */
+        try{
+          btn.title = (undo ? i18nTip('撤销','Undo','Hoàn tác') : i18nTip('恢复','Redo','Làm lại'))
+                    + ' (' + n + '/' + FIN_UNDO_MAX + ')';
+        }catch(e1){ btn.title = (undo ? 'Undo' : 'Redo') + ' (' + n + '/' + FIN_UNDO_MAX + ')'; }
         var badge = btn.__finUndoBadge;
         if (!badge){
           badge = document.createElement('span');
@@ -61021,6 +61027,8 @@ function switchView(name) {
   try { __pushViewHistory(name); } catch (e) {}
   // ★PERM-V2-20261018（阶段 4）：进入视图后应用新版权限（延后一拍，等视图内容渲染完再落地）
   try { setTimeout(function(){ try { applyNewPermUI(); } catch (e) {} }, 80); } catch (e) {}
+  /* ★I18N-ATTR-20261204：视图渲染完再补一次属性本地化（按钮 title/placeholder 是硬编码中文） */
+  try { setTimeout(function(){ try { if (window.__i18nLocalizeAttrs) window.__i18nLocalizeAttrs(document); } catch (e) {} }, 160); } catch (e) {}
   // 手动切换顶部标签时清除「返回来源」记录（跨模块跳转期间由 __VIEW_JUMPING 豁免）
   try { if (!window.__VIEW_JUMPING && window.__VIEW_BACK) window.__VIEW_BACK = null; } catch (e) {}
   // 权限拦截：目标视图无权限时回退到最近一个可见视图
@@ -75418,6 +75426,73 @@ function open(){
 }
 function close(){ var mask=el('cmMask'); if(mask) mask.classList.remove('show'); }
 
+/* ★I18N-ATTR-20261204（用户 2026-12-04：「检查每一个按钮的三语是不是有串语言」）：
+   页面里大量按钮的 title / placeholder / aria-label 是【硬编码中文】的（最大化、关闭、展开/收缩、
+   查看、上移/下移、复制/合并/删除、选择日期、上月/下月、甘特提示……）。
+   这些不是文本节点，applyLang 的 setText 覆盖不到 → 英文/越文界面鼠标一悬停就是中文。
+   这里用一张精确映射表统一本地化，并把中文原文记在元素上，切回中文能原样恢复。 */
+var I18N_ATTR_MAP = {
+  '最大化': ['Maximize', 'Phóng to'],
+  '还原': ['Restore', 'Khôi phục'],
+  '最大化 / 还原': ['Maximize / Restore', 'Phóng to / Khôi phục'],
+  '最大化/还原': ['Maximize/Restore', 'Phóng to/Khôi phục'],
+  '关闭': ['Close', 'Đóng'],
+  '展开/收缩': ['Expand / Collapse', 'Mở rộng / Thu gọn'],
+  '回滚到此版本': ['Roll back to this version', 'Khôi phục về bản này'],
+  '查看': ['View', 'Xem'],
+  '上移': ['Move up', 'Lên trên'],
+  '下移': ['Move down', 'Xuống dưới'],
+  '复制': ['Copy', 'Sao chép'],
+  '合并': ['Merge', 'Gộp'],
+  '删除': ['Delete', 'Xóa'],
+  '编辑': ['Edit', 'Sửa'],
+  '选择日期': ['Pick a date', 'Chọn ngày'],
+  '上月': ['Previous month', 'Tháng trước'],
+  '下月': ['Next month', 'Tháng sau'],
+  '年': ['Year', 'Năm'],
+  '月': ['Month', 'Tháng'],
+  '切换甘特行视图': ['Toggle gantt row view', 'Đổi kiểu dòng gantt'],
+  '拖动调整宽度 · 双击适应列宽': ['Drag to resize · double-click to fit', 'Kéo để đổi rộng · nhấp đúp cho vừa cột'],
+  '房舍水泥板安装排程甘特': ['House slab installation schedule (gantt)', 'Gantt tiến độ lắp tấm sàn'],
+  '由补充协议明细自动统计，不可手动输入': ['Auto-calculated from supplement lines (read-only)', 'Tự tính từ phụ lục (không nhập tay)'],
+  '请输入合作集团名称': ['Enter group name', 'Nhập tên tập đoàn'],
+  '如 Ali': ['e.g. Ali', 'VD: Ali'],
+  '登录名': ['Login name', 'Tên đăng nhập'],
+  '请输入名称': ['Enter name', 'Nhập tên'],
+  '付款条件、风险提示、特殊约定等……': ['Payment terms, risks, special notes…', 'Điều khoản thanh toán, rủi ro, ghi chú…'],
+  '自动计算：支付明细折算合计': ['Auto: total of payment lines', 'Tự tính: tổng quy đổi các dòng thanh toán'],
+  '自动计算：已支付 VND ÷ USD-VND 汇率': ['Auto: paid VND ÷ USD-VND rate', 'Tự tính: VND đã trả ÷ tỷ giá USD-VND'],
+  '自动计算：支付明细折算到 VND 基准': ['Auto: payment lines converted to VND', 'Tự tính: quy đổi các dòng thanh toán sang VND'],
+  '自动计算：需支付 RMB − 已支付 RMB': ['Auto: payable RMB − paid RMB', 'Tự tính: phải trả RMB − đã trả RMB'],
+  '自动计算：需支付 USD − 已支付 USD': ['Auto: payable USD − paid USD', 'Tự tính: phải trả USD − đã trả USD'],
+  '自动计算：需支付 VND − 已支付 VND': ['Auto: payable VND − paid VND', 'Tự tính: phải trả VND − đã trả VND']
+};
+function i18nLocalizeAttrs(root){
+  try{
+    var lang = (typeof curLang === 'function') ? curLang() : 'zh';
+    var scope = root || document;
+    if (!scope || !scope.querySelectorAll) return;
+    var attrs = ['title', 'placeholder', 'aria-label'];
+    var els = scope.querySelectorAll('[title],[placeholder],[aria-label]');
+    for (var i = 0; i < els.length; i++){
+      var e = els[i];
+      if (!e.__i18nAttrZh) e.__i18nAttrZh = {};
+      for (var a = 0; a < attrs.length; a++){
+        var at = attrs[a];
+        var cur = e.getAttribute(at);
+        if (cur == null) continue;
+        var key = e.__i18nAttrZh[at] || cur;
+        var pair = I18N_ATTR_MAP[key];
+        if (!pair) continue;
+        e.__i18nAttrZh[at] = key;
+        var v = (lang === 'zh') ? key : (lang === 'en' ? pair[0] : pair[1]);
+        if (e.getAttribute(at) !== v) { try{ e.setAttribute(at, v); }catch(e2){} }
+      }
+    }
+  }catch(err){}
+}
+window.__i18nLocalizeAttrs = i18nLocalizeAttrs;
+
 function applyLang(){
   var d=D();
   document.documentElement.lang = curLang()==='zh'?'zh-CN':curLang()==='en'?'en':'vi-VN';
@@ -75449,6 +75524,10 @@ function applyLang(){
   // 生产管理模块随系统语言刷新（含打开中的确认弹窗、审批详情抽屉的文案）
   if (typeof applyProductionLang === 'function') { try { applyProductionLang(); } catch(e){} }
   if (typeof applyApprovalsLang === 'function') { try { applyApprovalsLang(); } catch(e){} }
+  /* ★I18N-BTN-20261204：弹窗最大化/关闭 title、财务色板面板文案随语言刷新（原来切语言不跟着变） */
+  try { if (window.__i18nLocalizeAttrs) window.__i18nLocalizeAttrs(document); } catch(e){}
+  try { if (window.__mmaxRelocalize) window.__mmaxRelocalize(); } catch(e){}
+  try { if (window.__stdColorRelocalize) window.__stdColorRelocalize(); } catch(e){}
 }
 
 /* ---------- 付款行 ---------- */
@@ -79839,6 +79918,28 @@ function _doExportOverviewPDF(){
     // 切换最大化：[FROZEN 契约] 这是唯一允许给盒子加/去 .mmax 的入口。
     // 进入前清掉拖拽遗留的内联定位，让 .mmax 的 !important 规则完全接管，
     // 避免“先跳到左上角、再点一次才放大”的观感
+    /* ★I18N-BTN-20261204：弹窗「最大化 / 还原」「关闭」按钮的 title 原来硬编码中文，
+       英文/越文界面鼠标悬停就冒出中文。这里统一按当前语言刷新（切语言、开关最大化都调它）。 */
+    function mmaxTitle(isMax){
+      try{ return isMax ? i18nTip('还原','Restore','Khôi phục') : i18nTip('最大化','Maximize','Phóng to'); }
+      catch(e){ return isMax ? 'Restore' : 'Maximize'; }
+    }
+    window.__mmaxRelocalize = function(){
+      try{
+        var bs = document.querySelectorAll('.mmax-btn');
+        for (var i=0;i<bs.length;i++){
+          var b = bs[i];
+          var box = b.closest(BOX_SEL);
+          b.title = mmaxTitle(!!(box && box.classList.contains('mmax')));
+        }
+        var cs = document.querySelectorAll('.close,.comm-close,.cp-close,.cm-close,.cpr-close,.gsr-close,.addm-close,.rpt-close,.appr-drawer-close,.dv-close,.pt-close');
+        for (var j=0;j<cs.length;j++){
+          var t = cs[j].getAttribute('title') || '';
+          if (/^(关闭|Close|Đóng)$/.test(t)){ try{ cs[j].title = i18nTip('关闭','Close','Đóng'); }catch(e2){} }
+        }
+      }catch(e){}
+    };
+
     window.toggleMaximize = function(box) {
       if (!box) return;
       if (box.classList.contains('mmax')) {
@@ -79860,6 +79961,7 @@ function _doExportOverviewPDF(){
       }
       // 让内部可滚动区重新布局
       try { window.dispatchEvent(new Event('resize')); } catch (err) {}
+      try { if (window.__mmaxRelocalize) window.__mmaxRelocalize(); } catch (err2) {}
     };
 
     function findBox(el) {
@@ -79907,7 +80009,7 @@ function _doExportOverviewPDF(){
         btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'mmax-btn';
-        btn.setAttribute('title', '最大化 / 还原');
+        btn.setAttribute('title', (function(){ try{ return i18nTip('最大化','Maximize','Phóng to'); }catch(e){ return 'Maximize'; } })());
         btn.textContent = '□';
         btn.addEventListener('click', function(e) {
           e.preventDefault();
@@ -79989,6 +80091,8 @@ function _doExportOverviewPDF(){
     // 弹窗打开时(title 可能被 innerText 清掉按钮)再补一次,保证任何弹窗(含将来)都有按钮
     function reinjectMaxBtn(box) {
       if (!box) return;
+      /* ★I18N-ATTR-20261204：弹窗打开时把 title/placeholder 按当前语言刷新一次 */
+      try{ if (window.__i18nLocalizeAttrs) window.__i18nLocalizeAttrs(box); }catch(e){}
       // 已标记且按钮容器存在则跳过；否则清除旧状态重新注入
       if (box.getAttribute('data-mmax-btn') === '1' && box.querySelector('.modal-actions')) return;
       var actions = box.querySelector('.modal-actions');
@@ -83567,6 +83671,8 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     inst_renderTab(active);
     /* ★PROD-TABS-FIX-20261019：标签重建后用当前项目重算显隐（同生产模块） */
     try{ setTimeout(function(){ if(typeof applyInstPerms === 'function'){ try{ applyInstPerms(); }catch(e){} } }, 0); }catch(e){}
+    /* ★I18N-ATTR-20261204：安装页重建后补一次属性本地化 */
+    try{ setTimeout(function(){ try{ if(window.__i18nLocalizeAttrs) window.__i18nLocalizeAttrs(document.getElementById('view-install') || document); }catch(e){} }, 40); }catch(e){}
   }
 
   /* ★ 监听甘特 #zoneTbl 小组数 / 逐栋计划变化：localStorage 在甘特 iframe 被修改后，
@@ -88162,6 +88268,24 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     + 'border:1px solid rgba(15,23,42,.18);cursor:pointer;box-sizing:border-box;}'
     + '#stdColorPop .scp-sw:hover{outline:2px solid #2563eb;outline-offset:1px;}';
 
+  /* ★I18N-BTN-20261204：色板面板与按钮文案的三语（原来硬编码中文，英文/越文界面会冒出中文） */
+  function SCP_T(zh, en, vi){
+    try{ return i18nTip(zh, en, vi); }catch(e){ return zh; }
+  }
+  function relocalize(){
+    try{
+      var p = document.getElementById(POP_ID);
+      if (p){
+        var ts = p.querySelectorAll('.scp-title');
+        if (ts[0]) ts[0].textContent = SCP_T('字体颜色','Text color','Màu chữ');
+        if (ts[1]) ts[1].textContent = SCP_T('填充颜色','Fill color','Màu nền');
+      }
+      var bs = document.querySelectorAll('.scp-btn');
+      for (var i = 0; i < bs.length; i++) bs[i].title = SCP_T('标准颜色','Standard colors','Màu chuẩn');
+    }catch(e){}
+  }
+  window.__stdColorRelocalize = relocalize;
+
   function injectCSS(){
     if (document.getElementById('stdColorCSS')) return;
     var st = document.createElement('style');
@@ -88187,8 +88311,10 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     p.id = POP_ID;
     p.style.display = 'none';
     p.innerHTML =
-      '<div class="scp-title">字体颜色</div><div class="scp-grid" data-mode="text">' + buildGrid('text') + '</div>' +
-      '<div class="scp-title">填充颜色</div><div class="scp-grid" data-mode="bg">' + buildGrid('bg') + '</div>';
+      '<div class="scp-title">' + SCP_T('字体颜色','Text color','Màu chữ') + '</div>'
+      + '<div class="scp-grid" data-mode="text">' + buildGrid('text') + '</div>' +
+      '<div class="scp-title">' + SCP_T('填充颜色','Fill color','Màu nền') + '</div>'
+      + '<div class="scp-grid" data-mode="bg">' + buildGrid('bg') + '</div>';
     document.body.appendChild(p);
 
     p.addEventListener('mousedown', function(e){ e.stopPropagation(); }, true);
@@ -88241,7 +88367,7 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     b.type = 'button';
     b.setAttribute('data-std-color-btn', target);
     b.className = 'scp-btn';
-    b.title = '标准颜色';
+    b.title = SCP_T('标准颜色','Standard colors','Màu chuẩn');
     b.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">'
       + '<path d="M12 3a9 9 0 100 18c1.1 0 2-.9 2-2 0-.55-.22-1.05-.58-1.41'
       + 'A1.99 1.99 0 0114.84 14H17a4 4 0 004-4c0-3.87-4.03-7-9-7z" '
