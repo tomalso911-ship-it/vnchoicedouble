@@ -44398,37 +44398,38 @@ function _hideSel(sel, hide){ try{ _hideEl(document.querySelector(sel), hide); }
 //   / 出库）没有中文文字 → 完全没被禁用，用户照样能点进去改数据（截图证据）。
 //   新实现：所有 input/select/textarea/contenteditable 一律禁用；按钮【默认全部禁用】，
 //   只放行「纯浏览」类：页签切换、查看/详情、导出、关闭/取消、展开折叠、翻页、日期浏览。
-/* ★PERM-RO-VIEWONLY-20261204（用户 2026-12-04 再次明确，最高优先）：
-   「查看」= 只许看。① 任何输入框一律禁止（连日期选择框也不给）；② 任何按钮一律禁止；
-   ③ 【唯一例外】是「查看类」按钮：查看 / 预览 / 详情 / 阅览 / 报告预览。
-   滚动条不是按钮（属浏览），保留可用；页签切换、关闭/取消、展开折叠也保留，
-   否则连内容都看不到、弹窗都关不掉。
-   ★ 判断顺序：写入/导出类关键词先【否决】，再看是否命中毒白名单，避免「导出报告」
-     「提交报告」被「报告」二字带进白名单。 */
-var _RO_ALLOW_SEL = '.prod-tab,.inst-tab,.wl-tab,.eq-tab,.seg-btn,.tab,.tb-item,.mmax-btn,' +
+/* ★PERM-RO-FREEZE-20261204（用户 2026-12-04 最终口径，最高优先，覆盖此前所有放宽）：
+   「查看」= 全部冻结。① 不许录入任何输入框；② 不许使用任何按钮；
+   唯一允许的两项：
+     A. 水平 / 垂直滚动条（滚动不是按钮，是浏览）；
+     B. 资料库「独立项目资料 / 公用资料」两个标签内的【预览】功能。
+   另外保留「返回 / 关闭 / 取消」这类纯导航动作，否则预览弹窗关不掉、进了详情出不来
+   （它们不产生任何数据变更）。其余一律灰掉不可点。
+   ★ 判断顺序：写入/导出/打印类关键词先【否决】，再看白名单，避免
+     「导出报告」「上传附件」被「报告/附件」二字带进白名单。 */
+var _RO_ALLOW_SEL = '.prod-tab,.inst-tab,.wl-tab,.eq-tab,.lib-tab,.prod-subtab,.seg-btn,.tab,.tb-item,.mmax-btn,' +
   '.close,.comm-close,.cp-close,.cm-close,.cpr-close,.gsr-close,.addm-close,.rpt-close,' +
   '.appr-drawer-close,.dv-close,.pt-close,' +
-  /* 查看类图标（眼睛 / 报告） */
-  '.icon-view,.icon-report,' +
   /* 滚动条（不是按钮，滚动是浏览行为） */
   '.fin-hscroll,.fin-hscroll-btn,.fin-hscroll-track,.fin-hscroll-thumb,' +
-  '.won-hscroll,.won-hscroll-inner,[class*="scroll-btn"],[class*="hscroll"],[data-ro-scroll],' +
-  /* 显式标了「只读可点」的查看入口 */
-  '[data-view-only="1"],[data-preview],[data-ro-allow="1"]';
-/* 白名单只留「看」的动词（+ 返回/关闭这类纯导航，否则进得去出不来） */
-var _RO_ALLOW_WORDS = /查看|预览|阅览|详情|报告|返回|关闭|取消|展开|折叠|上一页|下一页|上一条|下一条|上一天|下一天|前一天|后一天|View|Preview|Detail|Report|Back|Close|Cancel|Expand|Collapse|Prev|Next|Xem|Chi tiết|Báo cáo|Quay lại|Đóng|Hủy|Mở rộng|Thu gọn/i;
-/* onclick 里的函数名白名单（只认真正「看」的函数） */
-var _RO_ALLOW_ONCLICK = /preview|openReport|viewReport|showReport|reportOpen|viewFile|openFilePreview|pdfPreview|openPdfPreview/i;
+  '.won-hscroll,.won-hscroll-inner,[class*="scroll-btn"],[class*="hscroll"],[data-ro-scroll]';
+/* 通用（生产/安装/工作日志）只留导航：返回 / 关闭 / 取消 */
+var _RO_ALLOW_WORDS = /返回|关闭|取消|Back|Close|Cancel|Quay lại|Đóng|Hủy/i;
+/* 资料库专用：加「预览 / 阅览」 */
+var _RO_LIB_WORDS = /预览|阅览|返回|关闭|取消|Preview|View|Back|Close|Cancel|Xem|Đóng|Hủy/i;
+var _RO_LIB_ONCLICK = /lib_preview|lib_view|libPreview|preview|openPreview|pdfPreview|openPdf/i;
 /* 写入 / 导出 / 打印 / 设置类关键词：命中即一律禁用（优先级高于白名单） */
-var _RO_DENY_WORDS = /保存|提交|删除|移除|新增|添加|编辑|修改|上传|导入|导出|下载|打印|录入|审核|通过|驳回|确认|确定|分配|标记|恢复|重置|清空|同步|设置|排序|筛选|备份|回滚|Save|Submit|Delete|Remove|Add|Edit|Modify|Upload|Import|Export|Download|Print|Approve|Reject|Reset|Clear|Restore|Backup|Sort|Filter/i;
-function _roIsPreview(el){
+var _RO_DENY_WORDS = /保存|提交|删除|移除|新增|添加|编辑|修改|上传|导入|导出|下载|打印|录入|审核|通过|驳回|确认|确定|分配|标记|恢复|重置|清空|同步|设置|排序|筛选|备份|回滚|分享|复制|移动|Save|Submit|Delete|Remove|Add|Edit|Modify|Upload|Import|Export|Download|Print|Approve|Reject|Reset|Clear|Restore|Backup|Sort|Filter|Share|Copy|Move/i;
+function _roIsPreview(el, mode){
   try{
     var oc = (el.getAttribute && el.getAttribute('onclick')) || '';
     var t = (el.textContent||'') + ' ' + (el.getAttribute && (el.getAttribute('title')||'') ) +
             ' ' + (el.getAttribute && (el.getAttribute('aria-label')||''));
-    /* 写入类关键词优先否决（例如「提交报告」「上传附件」不能被当成预览放行） */
     if (_RO_DENY_WORDS.test(t + ' ' + oc)) return false;
-    if (oc && _RO_ALLOW_ONCLICK.test(oc)) return true;
+    if (mode === 'lib'){
+      if (oc && _RO_LIB_ONCLICK.test(oc)) return true;
+      return _RO_LIB_WORDS.test(t);
+    }
     return _RO_ALLOW_WORDS.test(t);
   }catch(e){ return false; }
 }
@@ -44459,10 +44460,10 @@ function _roMark(el, on){
     }
   }catch(e){}
 }
-function _applyRO(container){
+function _applyRO(container, mode){
   if (!container) return;
   try{
-    /* ① 所有录入控件禁用（日期/假期这类纯浏览的除外） */
+    /* ① 所有录入控件一律禁用（★PERM-RO-FREEZE：没有任何例外） */
     var ctrls = container.querySelectorAll('input, select, textarea, [contenteditable="true"]');
     for (var i=0;i<ctrls.length;i++){
       var c = ctrls[i];
@@ -44471,13 +44472,13 @@ function _applyRO(container){
       if (c.id && _RO_ALLOW_IDS[c.id]) continue;
       _roMark(c, true);
     }
-    /* ② 按钮：默认全部灰掉，只放行「浏览/预览/滚动」类 */
+    /* ② 按钮：默认全部灰掉；通用模式只留滚动/返回/关闭，资料库模式额外留「预览」 */
     var btns = container.querySelectorAll('button, .btn, [role="button"], .prod-op');
     for (var j=0;j<btns.length;j++){
       var b = btns[j];
       if (b.__roApplied) continue;
       if (b.matches && b.matches(_RO_ALLOW_SEL)) continue;
-      if (_roIsPreview(b)) continue;
+      if (_roIsPreview(b, mode)) continue;
       if (!b.__roWasDisabled) b.__roWasDisabled = !!b.disabled;
       _roMark(b, true);
     }
@@ -44526,7 +44527,7 @@ function _applyRO(container){
       var d = cells[k];
       if (d.__roApplied) continue;
       if (d.matches && d.matches(_RO_ALLOW_SEL)) continue;
-      if (_roIsPreview(d)) continue;
+      if (_roIsPreview(d, mode)) continue;
       d.__roApplied = 1;
       d.style.pointerEvents = 'none';
       d.style.opacity = '.85';
@@ -44803,6 +44804,19 @@ function applyInstPerms(){
   var pid = _curInstPid();
   return _applyTabGroupPerms('#inst-tabs', '#inst-tab-body', '.prod-tab', pid, function(k){ return 'inst_' + k; });
 }
+/* ★PERM-RO-FREEZE-20261204（用户 2026-12-04）：资料库「查看」= 只留两个标签 + 预览，
+   其余（上传/上传文件夹/新建目录/删除/重命名/下载/成本核算录入…）全部冻结。 */
+function applyLibPerms(){
+  try{
+    var wrap = document.getElementById('view-library');
+    if (!wrap) return;
+    var canEdit = true;
+    try{ canEdit = (typeof window.__libCanEdit === 'function') ? window.__libCanEdit() : true; }catch(e){}
+    _clearRO(wrap);
+    if (!canEdit) _applyRO(wrap, 'lib');
+  }catch(e){}
+}
+window.applyLibPerms = applyLibPerms;
 function applyNewPermUI(){
   try{ applyWonPerms(); }catch(e){}
   try{ applyFinPerms(); }catch(e){}
@@ -44810,6 +44824,7 @@ function applyNewPermUI(){
   try{ applyWorklogPerms(); }catch(e){}
   try{ applyProdPerms(); }catch(e){}
   try{ applyInstPerms(); }catch(e){}
+  try{ applyLibPerms(); }catch(e){}
 }
 // 表格/子标签会反复重渲染 → 用 MutationObserver 跟随，无需逐个改渲染函数
 function installPermObservers(){
@@ -44817,7 +44832,7 @@ function installPermObservers(){
     if (window.__PERM_OBS_ON) return;
     window.__PERM_OBS_ON = true;
     var mo = new MutationObserver(function(){ try{ applyNewPermUI(); }catch(e){} });
-    ['#wonTbody','#fin-tabs','#prod-tabs','#prod-tab-body','#inst-tabs','#inst-tab-body','#wl-tabs','#wl-tab-body'].forEach(function(sel){
+    ['#wonTbody','#fin-tabs','#prod-tabs','#prod-tab-body','#inst-tabs','#inst-tab-body','#wl-tabs','#wl-tab-body','#lib-tabs','#lib-body'].forEach(function(sel){
       var el = document.querySelector(sel);
       if (el) mo.observe(el, { childList: true, subtree: false });
     });
@@ -66679,6 +66694,8 @@ function submitAuth() {
   function lib_canEdit(){
     return lib_scopeLv() === 'edit';
   }
+  /* ★PERM-RO-FREEZE-20261204：把「资料库能否编辑」暴露给全局只读层（lib_* 都在本闭包里） */
+  window.__libCanEdit = function(){ try{ return lib_canEdit(); }catch(e){ return true; } };
   function libCheckEdit(){ LIB_CAN_EDIT = lib_canEdit(); }
   function libBytes(n){
     if(!n) return '-';
