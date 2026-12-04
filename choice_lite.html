@@ -66202,7 +66202,7 @@ function submitAuth() {
      数据存服务端 prod_kv（键 cost_calc_v1）；权限沿用「资料-成本核算」：
      查看=只读，编辑=可修改（自动保存），三人组/超管恒可编辑。 */
   var CC_KEY = 'cost_calc_v1';
-  var CC_DATA = null, CC_LOADED = false, CC_DIRTY = false, CC_SAVE_T = null;
+  var CC_DATA = null, CC_LOADED = false, CC_DIRTY = false, CC_SAVE_T = null, CC_RECALC_T = null;
   var CC_FROM_CACHE = false;   /* ★CC-FLASH-20261115：当前 CC_DATA 来自本地快照（服务器版本还没回来） */
   // ★CC-MGMT-FOLD-20261109（用户 2026-11-09）：骨料成本/其他成本/管理费计算基数三行默认折叠；
   //   状态只存会话内存（切语言/重算后保持），不写盘、不改动任何成本数据。
@@ -72681,6 +72681,65 @@ function submitAuth() {
     if(window.__ccCrewRefresh) window.__ccCrewRefresh(); // ★CC-INSTDAYS：规格/汇率等任何重算都刷新安装天数行
     if(typeof ccPlanRefresh === 'function') ccPlanRefresh(); // ★CC-PLAN-20261108：生产/安装天数变化后同步刷新执行计划
   }
+  /* ★CC-INPUT-PERF-20261204：每次按键都跑完整 ccRecalc（几十张表 + innerHTML 重写）会卡死，
+     改成 120ms 防抖；数值先写 CC_DATA，保存仍走 300ms 防抖。 */
+  function ccScheduleRecalc(delay){
+    if(CC_RECALC_T) clearTimeout(CC_RECALC_T);
+    CC_RECALC_T = setTimeout(function(){
+      CC_RECALC_T = null;
+      try{ ccRecalc(); }catch(e){}
+    }, delay || 120);
+  }
+  /* ★CC-ARROW-NAV-20261204：强制要求——每个普通录入框都可用方向键上下左右跳到相邻输入框。
+     只接管 INPUT/SELECT/TEXTAREA，且排除 Univer 两张表格与弹层；左/右在文本光标还能移动时交给原生。 */
+  (function(){
+    if(window.__ccArrowNavBound) return;
+    window.__ccArrowNavBound = true;
+    function ccNavSkip(el){
+      if(!el || el.disabled || el.readOnly) return true;
+      if(el.closest && (el.closest('#univer_container') || el.closest('#equity_container') || el.closest('.cp-popup'))) return true;
+      var ty = String(el.type || '').toLowerCase();
+      return ty === 'hidden' || ty === 'checkbox' || ty === 'radio' || ty === 'file';
+    }
+    function ccNavFields(){
+      return Array.prototype.slice.call(document.querySelectorAll('input,select,textarea')).filter(function(el){
+        if(ccNavSkip(el)) return false;
+        var r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+    }
+    document.addEventListener('keydown', function(e){
+      if(e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      var dir = e.key;
+      if(dir !== 'ArrowUp' && dir !== 'ArrowDown' && dir !== 'ArrowLeft' && dir !== 'ArrowRight') return;
+      var t = e.target;
+      if(!t || !/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || ccNavSkip(t)) return;
+      if((dir === 'ArrowLeft' || dir === 'ArrowRight') && t.tagName !== 'SELECT' && typeof t.selectionStart === 'number'){
+        var ty = String(t.type || '').toLowerCase();
+        if(ty === 'text' || ty === 'search' || ty === 'url' || ty === 'tel' || ty === 'password'){
+          if(dir === 'ArrowLeft' && t.selectionStart > 0) return;
+          if(dir === 'ArrowRight' && t.selectionStart < t.value.length) return;
+        }
+      }
+      var all = ccNavFields(), idx = all.indexOf(t);
+      if(idx < 0) return;
+      var cr = t.getBoundingClientRect(), cx = cr.left + cr.width/2, cy = cr.top + cr.height/2;
+      var vert = (dir === 'ArrowUp' || dir === 'ArrowDown'), best = null, bestScore = Infinity;
+      all.forEach(function(el){
+        if(el === t) return;
+        var r = el.getBoundingClientRect(), dx = (r.left + r.width/2) - cx, dy = (r.top + r.height/2) - cy;
+        if(vert ? (dir === 'ArrowUp' ? dy >= -2 : dy <= 2) : (dir === 'ArrowLeft' ? dx >= -2 : dx <= 2)) return;
+        var primary = vert ? Math.abs(dy) : Math.abs(dx);
+        var cross = vert ? Math.abs(dx) : Math.abs(dy);
+        var score = primary + cross * 2.5;
+        if(score < bestScore){ bestScore = score; best = el; }
+      });
+      if(best){
+        e.preventDefault();
+        try{ best.focus(); if(best.tagName === 'INPUT' && best.select) best.select(); }catch(e2){}
+      }
+    }, true);
+  })();
   function ccScheduleSave(){
     if(!ccCanEdit()) return;
     /* ★CC-FLASH-20261115：数据还是本地快照（服务器版本尚未回来）时【绝不回写服务器】，
@@ -72731,6 +72790,7 @@ function submitAuth() {
         var raw = String(el.value).replace(/[^0-9.\-]/g, '');
         if(raw === ''){ el.value = prev; return; } // 点进去没改 → 原样还原，绝不把默认值清空
         el.value = (el.classList.contains('cc-vnd') ? '₫ ' : '') + ccFmtIn(raw);
+        if(CC_RECALC_T){ clearTimeout(CC_RECALC_T); CC_RECALC_T = null; try{ ccRecalc(); }catch(e){} }
       });
     }
     host.oninput = function(ev){
@@ -72780,7 +72840,7 @@ function submitAuth() {
           }
         }
       } else { return; }
-      ccRecalc(); ccScheduleSave();
+      ccScheduleSave(); ccScheduleRecalc(120);
     };
     // ★CC-PROVIDE-20261105：√/× 切换 → 只写状态到 CC_DATA.provide（原数量/单价绝不改），整表重建刷新红色0/删除线/合计/占比
     var ccBaseChange = host.oninput;
