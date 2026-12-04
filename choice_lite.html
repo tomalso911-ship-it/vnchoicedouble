@@ -67130,6 +67130,7 @@ function submitAuth() {
       '.ccq-tb tr.ccq-discrow td{background:#ede7f6;font-weight:800;}',
       '.ccq-tb tr.ccq-feerow td{background:#fff8e1;}',
       '.ccq-fl{text-align:right;}',
+      '.ccq-fl .ccq-foot-amt{margin-left:10px;color:#d32f2f;}',
       '.ccq-fm{text-align:right;color:#c00;}',
       '.ccq-fc{text-align:center;}',
       '.ccq-remark{margin:14px 0 4px;font-size:11px;line-height:1.8;color:#222;}',
@@ -68669,7 +68670,9 @@ function submitAuth() {
     /* 合计行：colspan 必须覆盖 序号/猪舍/编号/单元/栋数(5) + 长宽高(3)，否则整行错位 */
     /* ★CC-FOOTSUB-20261114（用户 2026-11-14）：合计行文案改为「水泥漏缝地板价格小计」（三语），
        并把各行「小计」之和落在对应的「小计」列格里 */
-    var footCells = '<td colspan="' + (CC_ROW_COLS.dim ? 8 : 5) + '" class="ccg-foot-lab">' + T('totalPriceSub') + '</td>'
+    /* ★CC-SUBFALLBACK-20261204：小计列被折叠时，金额仍落在表尾标签右侧，不能整行空白 */
+    var subFallback = CC_ROW_COLS.subtotal ? '' : '<span class="ccg-foot-amt" id="ccg_ft_sub">' + (tSub ? ccGridMoney(tSub) : '') + '</span>';
+    var footCells = '<td colspan="' + (CC_ROW_COLS.dim ? 8 : 5) + '" class="ccg-foot-lab">' + T('totalPriceSub') + subFallback + '</td>'
       + '<td></td><td class="ccg-b" id="ccg_ft_qty">' + ccNum(tQty) + '</td>'
       + (CC_ROW_COLS.sqm ? '<td></td><td class="ccg-b" id="ccg_ft_area">' + ccNum(tArea) + '</td>' : '')
       /* 钢筋组含「钢网层数」一格：单层 7 格、双层 13 格（★CC-REBARCLONE-20261115） */
@@ -69404,7 +69407,8 @@ function submitAuth() {
     var tf = '', _valAt = [];
     ['qu', 'su', 'sub'].forEach(function(k){ if(pIdx.hasOwnProperty(k)) _valAt.push(pIdx[k]); });
     var _firstVal = _valAt.length ? Math.min.apply(null, _valAt) : (nCols - 1);
-    tf += '<tr class="ccq-subrow"><td colspan="' + _firstVal + '" class="ccq-fl">' + T('totalPriceSub') + '</td>';
+    var subFallbackQ = pIdx.hasOwnProperty('sub') ? '' : '<span class="ccq-foot-amt" id="ccq_base_amt">' + ccGridMoney(fs.base) + '</span>';
+    tf += '<tr class="ccq-subrow"><td colspan="' + _firstVal + '" class="ccq-fl">' + T('totalPriceSub') + subFallbackQ + '</td>';
     for(var _fi = _firstVal; _fi < nCols; _fi++){
       var _fk = pcols[_fi].k;
       if(_fk === 'qu') tf += '<td class="ccq-fc">' + ccNum(fs.qty) + '</td>';
