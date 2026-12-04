@@ -87403,6 +87403,41 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
   }
   window.inst_quickInstallEntry = inst_quickInstallEntry;
   var INST_SAVE_TIMER = null;
+  /* ★INST-MERGE-DAY-20261204：安装「整天覆盖」修复。
+     语义：本次表单里出现过的区域 = 用户正在编辑它 → 以本次为准；
+           表单里没有的区域（旧标签页不知道 / 另一台设备刚加的）→ 原样保留；
+           同一区域本次小组数少于已存 → 把后面的小组补回来，避免丢小组数据。 */
+  function inst_mergeWorkerDay(prev, next){
+    if(!prev || typeof prev!=='object') return next;
+    if(!next || typeof next!=='object') return prev;
+    var out = next;
+    out.zones = (out.zones||[]).slice();
+    out.zoneTeams = out.zoneTeams || {};
+    out.zoneTeamWorkers = out.zoneTeamWorkers || {};
+    var has = {};
+    out.zones.forEach(function(z){ has[String(z)] = true; });
+    (prev.zones||[]).forEach(function(z){
+      if(z===''||z==null) return;
+      var k = String(z);
+      if(has[k]) return;
+      out.zones.push(z);
+      has[k] = true;
+      if(prev.zoneTeams && prev.zoneTeams[k]!=null) out.zoneTeams[k] = prev.zoneTeams[k];
+      if(prev.zoneTeamWorkers && Array.isArray(prev.zoneTeamWorkers[k])){
+        out.zoneTeamWorkers[k] = JSON.parse(JSON.stringify(prev.zoneTeamWorkers[k]));
+      }
+    });
+    Object.keys(out.zoneTeamWorkers).forEach(function(z){
+      var arr = out.zoneTeamWorkers[z];
+      if(!Array.isArray(arr)) return;
+      var prevArr = (prev.zoneTeamWorkers||{})[z];
+      if(!Array.isArray(prevArr) || prevArr.length <= arr.length) return;
+      for(var i=arr.length;i<prevArr.length;i++){ arr.push(JSON.parse(JSON.stringify(prevArr[i]))); }
+      out.zoneTeams[z] = Math.max(+out.zoneTeams[z]||0, prevArr.length);
+    });
+    return out;
+  }
+  try{ window.__instMergeWorkerDay = inst_mergeWorkerDay; }catch(_){}
   function inst_saveWorkersDebounced(silent){
     if(INST_SAVE_TIMER) clearTimeout(INST_SAVE_TIMER);
     INST_SAVE_TIMER = setTimeout(function(){ try{ inst_saveWorkers(silent); }catch(e){} }, 300);
@@ -87442,6 +87477,8 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     var zoneTeams = w.zoneTeams || {};
     var zoneTeamWorkers = w.zoneTeamWorkers || {};
     var hiq = f.installation.houseInstallQty = f.installation.houseInstallQty || {};
+    /* ★INST-CLAMP-VISIBLE-20261204：录入超上限时不再静默改小 —— 记下来，保存后明确告诉用户 */
+    var _instClamps = [];
     /* 与 inst_bldgSpecInstalledRec 同口径：缺栋号按 #1；只用首个 # 切「类型|栋号」 */
     function hiqKey(house){ var s=(house==null?'':String(house)).trim(); if(!s) return ''; var p=s.split('#'); return (p[0]||'')+'|'+(p[1]||'1'); }
     zones.forEach(function(zn){
@@ -87468,6 +87505,7 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
           var tshipped = inst_bldgShipped(f, tcode, tidx) || {};
           tspecs.forEach(function(sp, i){
             var v = parseInt((prod_val('ic_zt_'+zn+'_'+ti+'_today_'+i)||'0').replace(/[^0-9]/g,'')||'0',10)||0;
+            var _rawV = v;   /* 用户实际填的数（下面可能被上限压小） */
             if(v <= 0) return;
             /* ★ 今天安装不能突破「该规格已发货 - 历史已安装」：未发货的不允许计为已安装 */
             var shippedSp = (+tshipped[sp]||0);
@@ -87490,6 +87528,10 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
             var capTotal = (shippedSp > 0) ? Math.min(needSp || shippedSp, shippedSp) : needSp;
             var maxToday = Math.max(0, capTotal - prevSp);
             v = Math.min(v, maxToday);
+            if(v !== _rawV){
+              /* ★INST-CLAMP-VISIBLE-20261204：超上限被改小 → 记录，保存后提示（原来完全静默，像“录了没生效”） */
+              try{ _instClamps.push({ house:tobj.house, spec:sp, want:_rawV, got:v, cap:maxToday }); }catch(_){}
+            }
             if(v > 0) todayMap[sp] = v;
           });
         }
@@ -87503,28 +87545,35 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
       zoneTeams[String(zn)] = teamCount;
       zoneTeamWorkers[String(zn)] = teamArr;
     });
-    INST_ROLES.forEach(function(rk){
-      if(rk[0]==='reporter') return;
-      var sum = 0;
-      zones.forEach(function(zn){
-        if(zn==='' || zn==null) return;
-        var arr = zoneTeamWorkers[String(zn)] || [];
-        arr.forEach(function(t){ sum += (t && t[rk[0]]) || 0; });
-      });
-      w[rk[0]] = sum;
-    });
     w.zoneTeams = zoneTeams;
     w.zoneTeamWorkers = zoneTeamWorkers;
     /* [锁死] zone 列表必须随保存写回，否则区域卡片/输入框会消失，下一次保存会把人工记录清零 */
     w.zones = zones.filter(function(z){ return z!=='' && z!=null; });
+    /* ★INST-MERGE-DAY-20261204（用户 2026-12-04：「安装是不是也有类似问题」）：
+       原来 workers[日期] = w 是【整天替换】——一个旧标签页/另一台设备保存时，
+       会把别人刚录的【其它区域】和【多出来的小组】一起冲掉。
+       这里先和已存的当天记录做区域/小组合并：本次表单里有的区域以本次为准，
+       表单里没有的区域原样保留；同一区域本次小组数少于已存时，后面的小组补回来。 */
+    try{ w = inst_mergeWorkerDay(workers[d], w); }catch(e){}
+    /* 各工种人数必须按「合并后的区域」重新汇总，否则会少算被保留下来的区域 */
+    INST_ROLES.forEach(function(rk){
+      if(rk[0]==='reporter') return;
+      var sum = 0;
+      (w.zones||[]).forEach(function(zn){
+        if(zn==='' || zn==null) return;
+        var arr = (w.zoneTeamWorkers||{})[String(zn)] || [];
+        arr.forEach(function(t){ sum += (t && t[rk[0]]) || 0; });
+      });
+      w[rk[0]] = sum;
+    });
     workers[d] = w; f.installation.workers = workers;
     /* 根据所有日期的 todayInstall 重新生成 houseInstallQty，保证甘特图「已装」与录入数据严格对应（含历史数据回填） */
     hiq = f.installation.houseInstallQty = {};
     for(var wk in workers){ if(!workers.hasOwnProperty(wk)) continue; var wd=workers[wk]; if(wd && wd._deleted) continue; var ztw=(wd&&wd.zoneTeamWorkers)||{}; for(var znk in ztw){ if(!ztw.hasOwnProperty(znk)) continue; var arr=ztw[znk]||[]; arr.forEach(function(t){ var house=t&&t.house; if(!house) return; var k=hiqKey(house); if(!k) return; var tm=(t.todayInstall&&typeof t.todayInstall==='object')?t.todayInstall:{}; var tt=0; for(var sp in tm){ if(tm.hasOwnProperty(sp)) tt+=(+tm[sp]||0); } if(tt>0) hiq[k]=(hiq[k]||0)+tt; }); } }
     var zoneFirstDates = f.installation.zoneFirstDates || {};
-    zones.forEach(function(zn){
+    (w.zones || zones).forEach(function(zn){
       if(zn==='' || zn==null) return;
-      var arr = zoneTeamWorkers[String(zn)] || [];
+      var arr = (w.zoneTeamWorkers || zoneTeamWorkers)[String(zn)] || [];
       var hasData = arr.some(function(t){ return Object.keys(t||{}).some(function(k){ return k==='house' ? (t[k] && t[k]!=='') : ((t[k]|0)>0); }); });
       if(hasData && !zoneFirstDates[String(zn)]) zoneFirstDates[String(zn)] = d;
     });
@@ -87533,6 +87582,18 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
     inst_syncGantt();
     if(!silent){ inst_renderTab('C'); }
     else { try{ inst_renderInstallCharts(); }catch(_){} }
+    /* ★INST-CLAMP-VISIBLE-20261204：录了但被上限压小时，必须明确告知（原来看起来像“录了没生效”） */
+    try{
+      if(_instClamps.length){
+        var _c = _instClamps[0];
+        var _more = _instClamps.length > 1 ? (' 等 ' + _instClamps.length + ' 项') : '';
+        try{ console.warn('[inst_saveWorkers] 数量被上限改小：', _instClamps); }catch(_){}
+        prod_toast(i18nTip(
+            '已保存，但「' + _c.house + ' · ' + _c.spec + '」录入 ' + prod_fmtNum(_c.want) + ' 片，按该栋需求/发货量上限只保存了 ' + prod_fmtNum(_c.got) + ' 片' + _more + '。',
+            'Saved, but "' + _c.house + ' · ' + _c.spec + '" was entered as ' + prod_fmtNum(_c.want) + ' and only ' + prod_fmtNum(_c.got) + ' could be saved due to the demand/shipped cap' + _more + '.',
+            'Đã lưu, nhưng "' + _c.house + ' · ' + _c.spec + '" nhập ' + prod_fmtNum(_c.want) + ' và chỉ lưu được ' + prod_fmtNum(_c.got) + ' do giới hạn nhu cầu/đã xuất' + _more + '.'));
+      }
+    }catch(_){}
   }
   /* [锁死] 显式点击“保存当日”后必须回到只读模式并重新渲染。 */
   /* [锁死][禁止修改] 显式“保存当日”：先保存，再强制切回只读（INST_TAB_C_EDIT_MODE=false），绝不能保存到只读切换缺失。 */
