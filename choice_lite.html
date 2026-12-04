@@ -44398,10 +44398,37 @@ function _hideSel(sel, hide){ try{ _hideEl(document.querySelector(sel), hide); }
 //   / 出库）没有中文文字 → 完全没被禁用，用户照样能点进去改数据（截图证据）。
 //   新实现：所有 input/select/textarea/contenteditable 一律禁用；按钮【默认全部禁用】，
 //   只放行「纯浏览」类：页签切换、查看/详情、导出、关闭/取消、展开折叠、翻页、日期浏览。
+/* ★PERM-RO-SCROLL-20261204（用户 2026-12-04）：「查看」用户必须能滚动浏览 + 能看预览，
+   其它录入/操作一律不可以。三条放行：
+     ① 滚动控件（水平/垂直滚动条、翻页把手、四向滚动按钮）—— 不是录入，属纯浏览；
+     ② 预览类（预览报告、报告/表格分析、附件与上传文件的在线预览、放大/全屏、详情、导出）；
+     ③ 页签切换 / 关闭取消 / 展开折叠 / 排序筛选。
+   判断依据同时看「文字 + title + aria-label」与「onclick 里的函数名」，避免只认中文把
+   越南语/英语界面漏掉。 */
 var _RO_ALLOW_SEL = '.prod-tab,.inst-tab,.wl-tab,.eq-tab,.seg-btn,.tab,.tb-item,.mmax-btn,' +
   '.close,.comm-close,.cp-close,.cm-close,.cpr-close,.gsr-close,.addm-close,.rpt-close,' +
-  '.appr-drawer-close,.dv-close,.pt-close,.icon-report,.icon-view,.cp-nav,.cp-clear';
-var _RO_ALLOW_WORDS = /查看|详情|导出|关闭|取消|展开|折叠|上一页|下一页|上一条|下一条|全部|筛选|排序|View|Detail|Export|Close|Cancel|Expand|Collapse|Prev|Next|Filter|All|Xem|Chi tiết|Xuất|Đóng|Hủy|Mở rộng|Thu gọn/i;
+  '.appr-drawer-close,.dv-close,.pt-close,.icon-report,.icon-view,.cp-nav,.cp-clear,' +
+  /* 滚动相关（含财务/权益自建 Excel 横滑条、签约表底部横滑条） */
+  '.fin-hscroll,.fin-hscroll-btn,.fin-hscroll-track,.fin-hscroll-thumb,' +
+  '.won-hscroll,.won-hscroll-inner,[class*="scroll-btn"],[class*="hscroll"],[data-ro-scroll],' +
+  /* 预览/文件阅览入口 */
+  '[data-preview],[data-ro-allow="1"],.attach-item,.file-item,.lib-file-item,.pdf-page';
+var _RO_ALLOW_WORDS = /查看|详情|导出|关闭|取消|展开|折叠|上一页|下一页|上一条|下一条|全部|筛选|排序|View|Detail|Export|Close|Cancel|Expand|Collapse|Prev|Next|Filter|All|Xem|Chi tiết|Xuất|Đóng|Hủy|Mở rộng|Thu gọn|预览|报告|附件|文件|在线|阅览|PDF|图片|放大|缩小|全屏|滚动|Preview|Report|Attachment|File|Online|Zoom|Full|Scroll/i;
+/* onclick 里的函数名（比文字更可靠；只认真正「看」的函数，绝不放进 save/submit/edit/del） */
+var _RO_ALLOW_ONCLICK = /preview|openReport|viewReport|showReport|reportOpen|openFile|viewFile|previewFile|openPdf|pdfPreview|zoom|fullscreen|print|scroll/i;
+/* 写入/操作类关键词：命中即一律禁用（优先级高于放行规则） */
+var _RO_DENY_WORDS = /保存|提交|删除|移除|新增|添加|编辑|修改|上传|导入|录入|审核|通过|驳回|确认|确定|分配|标记|恢复|重置|清空|同步|保存|Save|Submit|Delete|Remove|Add|Edit|Modify|Upload|Import|Approve|Reject|Reset|Clear|Restore/i;
+function _roIsPreview(el){
+  try{
+    var oc = (el.getAttribute && el.getAttribute('onclick')) || '';
+    var t = (el.textContent||'') + ' ' + (el.getAttribute && (el.getAttribute('title')||'') ) +
+            ' ' + (el.getAttribute && (el.getAttribute('aria-label')||''));
+    /* 写入类关键词优先否决（例如「提交报告」「上传附件」不能被当成预览放行） */
+    if (_RO_DENY_WORDS.test(t + ' ' + oc)) return false;
+    if (oc && _RO_ALLOW_ONCLICK.test(oc)) return true;
+    return _RO_ALLOW_WORDS.test(t);
+  }catch(e){ return false; }
+}
 /* 只读时仍然允许切换的「查看用」控件（否则没法翻日期/看别的区域） */
 var _RO_ALLOW_IDS = { pe_date: 1, ic_date: 1, pc_date: 1, pe_holiday: 1, ic_holiday: 1 };
 function _roMark(el, on){
@@ -44440,28 +44467,62 @@ function _applyRO(container){
       if (c.id && _RO_ALLOW_IDS[c.id]) continue;
       _roMark(c, true);
     }
-    /* ② 按钮：默认全部灰掉，只放行浏览类 */
+    /* ② 按钮：默认全部灰掉，只放行「浏览/预览/滚动」类 */
     var btns = container.querySelectorAll('button, .btn, [role="button"], .prod-op');
     for (var j=0;j<btns.length;j++){
       var b = btns[j];
       if (b.__roApplied) continue;
-      var txt = (b.textContent||'') + ' ' + (b.getAttribute('title')||'') + ' ' + (b.getAttribute('aria-label')||'');
       if (b.matches && b.matches(_RO_ALLOW_SEL)) continue;
-      if (_RO_ALLOW_WORDS.test(txt)) continue;
+      if (_roIsPreview(b)) continue;
       if (!b.__roWasDisabled) b.__roWasDisabled = !!b.disabled;
       _roMark(b, true);
     }
-    /* ②-b 安装甘特是 iframe（独立文档，外面的 disabled 管不到）→ 直接让整块不可交互 */
+    /* ②-b 滚动容器：只读也必须能上下/左右滚（★PERM-RO-SCROLL-20261204）。
+       显式打标 + 保证 overflow 可滚动、不吃鼠标事件，避免被上面对 td/按钮的处理连带挡住。 */
+    var scrs = container.querySelectorAll('[class*="scroll"], [data-ro-scroll], .won-scroll-container');
+    for (var s1=0; s1<scrs.length; s1++){
+      var sc = scrs[s1];
+      if (!sc || sc.__roScrollSet) continue;
+      var ovx = '', ovy = '';
+      try{ var cs = window.getComputedStyle(sc); ovx = cs.overflowX; ovy = cs.overflowY; }catch(e){}
+      if (ovx === 'auto' || ovx === 'scroll' || ovy === 'auto' || ovy === 'scroll'){
+        sc.setAttribute('data-ro-scroll', '1');
+        sc.style.pointerEvents = 'auto';
+        sc.__roScrollSet = 1;
+      }
+    }
+    /* ②-c iframe（安装甘特等）：★PERM-RO-SCROLL-20261204 —— 用户要求「查看」也要能上下左右
+       滚动、能预览。旧实现整块 pointer-events:none，连滚动/缩放都点不动。
+       改为钻进同源文档只禁表单控件与编辑按钮，滚动/平移/缩放保持可用；
+       跨域取不到文档时才退回整块禁用。 */
     var ifr = container.querySelectorAll('iframe');
     for (var f2=0; f2<ifr.length; f2++){
-      ifr[f2].style.pointerEvents = 'none';
-      ifr[f2].setAttribute('data-ro-iframe', '1');
+      var _if = ifr[f2];
+      if (_if.getAttribute('data-ro-iframe')) continue;
+      var _roDocOk = false;
+      try{
+        var _rd = _if.contentDocument;
+        if (_rd && _rd.body){
+          if (!_rd.getElementById('__ro_css')){
+            var _rs = _rd.createElement('style');
+            _rs.id = '__ro_css';
+            _rs.textContent = 'input,select,textarea,button,[contenteditable="true"]{pointer-events:none!important;opacity:.5!important}';
+            (_rd.head || _rd.documentElement).appendChild(_rs);
+          }
+          _roDocOk = true;
+        }
+      }catch(e){}
+      if (!_roDocOk) _if.style.pointerEvents = 'none';
+      _if.setAttribute('data-ro-iframe', _roDocOk ? '2' : '1');
     }
-    /* ③ 只读时把「可点击的行/卡片」也挡掉（onclick 挂在 td/div 上的那种） */
+    /* ③ 只读时把「可点击的行/卡片」也挡掉（onclick 挂在 td/div 上的那种）；
+       预览类单元格（点开报告/附件/图片）保持可点。 */
     var cells = container.querySelectorAll('td[onclick], .prod-card[onclick], .pe-chip[onclick]');
     for (var k=0;k<cells.length;k++){
       var d = cells[k];
       if (d.__roApplied) continue;
+      if (d.matches && d.matches(_RO_ALLOW_SEL)) continue;
+      if (_roIsPreview(d)) continue;
       d.__roApplied = 1;
       d.style.pointerEvents = 'none';
       d.style.opacity = '.85';
@@ -44473,7 +44534,26 @@ function _clearRO(container){
   if (!container) return;
   try{
     var _ifr = container.querySelectorAll('iframe[data-ro-iframe]');
-    for (var _fi=0;_fi<_ifr.length;_fi++){ _ifr[_fi].style.pointerEvents=''; _ifr[_fi].removeAttribute('data-ro-iframe'); }
+    for (var _fi=0;_fi<_ifr.length;_fi++){
+      var _cf = _ifr[_fi];
+      /* ★PERM-RO-SCROLL-20261204：恢复同源 iframe 里注入的只读样式 */
+      try{
+        if (_cf.getAttribute('data-ro-iframe') === '2'){
+          var _cd = _cf.contentDocument;
+          var _cst = _cd && _cd.getElementById('__ro_css');
+          if (_cst && _cst.parentNode) _cst.parentNode.removeChild(_cst);
+        }
+      }catch(e){}
+      _cf.style.pointerEvents=''; _cf.removeAttribute('data-ro-iframe');
+    }
+    /* 恢复滚动容器标记 */
+    var _scs = container.querySelectorAll('[data-ro-scroll]');
+    for (var _si=0;_si<_scs.length;_si++){
+      var _s = _scs[_si];
+      _s.style.pointerEvents = '';
+      _s.removeAttribute('data-ro-scroll');
+      _s.__roScrollSet = 0;
+    }
     var all = container.querySelectorAll('.perm-ro, [data-ro-cell], input, select, textarea, [contenteditable="true"], button, .btn');
     for (var i=0;i<all.length;i++){
       var el = all[i];
