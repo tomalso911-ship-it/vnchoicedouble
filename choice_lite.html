@@ -50976,8 +50976,10 @@ function renderDrawer(){
                         : r.status==='rejected' ? (t.user_approve_result_reject||'Rejected')
                         : (t.user_approve_pending||'Pending');
         const persistTxt = (r.persist==='single-use') ? `<span class="persist-badge persist-single">${t.appr_single_use||'单次生效'}</span>` : ((r.persist==='persistent') ? `<span class="persist-badge persist-persistent">${t.appr_persistent||'持续生效'}</span>` : '');
-        // 仅"待我审批"且待审时才显示操作按钮（APP-A1）
-        const showAct = (scope==='todo' && r.status==='pending') ? `
+        // 仅"待我审批"且待审、且我确有审批权时才显示通过/驳回（APP-A1）
+        // ★APPR-CC-20261205：知会人只收到催办提醒，没有审批按钮（can_approve 由后端按审批人/离职代理判定）
+        const canApprove = (scope==='todo') ? (r.can_approve !== false) : false;
+        const showAct = (canApprove && r.status==='pending') ? `
           <div class="ract">
             <button class="btn-pass" onclick="resolveReq(${r.id},'approve')">${t.user_approve_pass||'通过'}</button>
             <button class="btn-reject" onclick="resolveReq(${r.id},'reject')">${t.user_approve_reject||'驳回'}</button>

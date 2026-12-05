@@ -7918,10 +7918,19 @@ def api_approval_list():
                 conn2.close()
             except Exception:
                 pass
-        items = [x for x in items
-                 if x["status"] == "pending"
-                 and (me in x["approvers"]
-                      or bool(delegated_users & set(x["approvers"])))]
+        # ★APPR-CC-20261205：知会人也收到待办（用于催办），但不具备审批权（前端不渲染通过/驳回按钮）
+        def _is_cc(x):
+            try:
+                _n = x.get("notify_users") or ""
+                _arr = json.loads(_n) if _n else []
+                if not isinstance(_arr, list):
+                    _arr = [s.strip() for s in str(_n).split(",") if s.strip()]
+                return me in [str(v) for v in _arr]
+            except Exception:
+                return False
+        for x in items:
+            x["can_approve"] = (me in x["approvers"] or bool(delegated_users & set(x["approvers"])))
+        items = [x for x in items if x["status"] == "pending" and (x["can_approve"] or _is_cc(x))]
     return jsonify({"ok": True, "items": items})
 
 
