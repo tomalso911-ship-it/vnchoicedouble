@@ -15334,12 +15334,68 @@ var WL_FLOW_IMG = {
       }
     }
     function prod_recomputeFinished(f){
-      var old = f.finished||{}; var fn = {};
-      for(var d in (f.production||{})){ var rec=f.production[d]; if(!rec.lines) continue;
-        for(var n in rec.lines){ var line=rec.lines[n];
-          if(line.qty){ for(var s in line.qty){ var q=+line.qty[s]||0; if(q>0){ fn[s]=fn[s]||{produced:0,delivered:(old[s]&&old[s].delivered)||0}; fn[s].produced=(+fn[s].produced||0)+q; } } continue; }
-          if(line.matrix){ for(var hh in line.matrix){ for(var s in line.matrix[hh]){ var q=+line.matrix[hh][s]||0; fn[s]=fn[s]||{produced:0,delivered:(old[s]&&old[s].delivered)||0}; fn[s].produced=(+fn[s].produced||0)+q; } } }
+      /* ★PROD-FIN-TRUTH-20261205（用户 2026-12-05：「老街项目还没录入数据，进度条已经有 22.2%」）：
+         f.finished 只是聚合缓存，会与真实每日生产记录脱钩（删天/改行/流水 entries/规格键零宽字符）。
+         实测该项目 production 只有 6 行共 204 片，finished 却是 8333 片 → 看板 22.2% 是假的。
+         现在一律按真实记录重建，并且：① 认 qty / qtyDetail / matrix / entries；
+         ② 有 entries（流水多行）时以 entries 为准，不与聚合 lines 重复相加；
+         ③ 跳过 productionDeleted 标记的日期；④ 规格键走 prod_specClean 合并零宽字符重复键。 */
+      if(!f || typeof f !== 'object') return;
+      var old = f.finished || {}; var fn = {};
+      var del = f.productionDeleted || {};
+      function addSpec(sp, q){
+        q = +q || 0; if(!(q > 0)) return;
+        var k = (typeof prod_specClean === 'function') ? prod_specClean(sp) : String(sp == null ? '' : sp);
+        if(!k) return;
+        fn[k] = fn[k] || { produced:0, delivered:(old[k] && +old[k].delivered) || 0 };
+        fn[k].produced = (+fn[k].produced || 0) + q;
+      }
+      function addLine(line){
+        if(!line || typeof line !== 'object') return;
+        var s, hh;
+        if(line.qty && typeof line.qty === 'object'){
+          for(s in line.qty){ if(line.qty.hasOwnProperty(s)) addSpec(s, line.qty[s]); }
+          return;
         }
+        if(line.qtyDetail && typeof line.qtyDetail === 'object'){
+          for(s in line.qtyDetail){
+            if(!line.qtyDetail.hasOwnProperty(s)) continue;
+            var per = line.qtyDetail[s] || {}, sum = 0;
+            for(var h in per){ if(per.hasOwnProperty(h)) sum += (+per[h] || 0); }
+            addSpec(s, sum);
+          }
+          return;
+        }
+        if(line.matrix && typeof line.matrix === 'object'){
+          for(hh in line.matrix){
+            if(!line.matrix.hasOwnProperty(hh)) continue;
+            for(s in line.matrix[hh]){ if(line.matrix[hh].hasOwnProperty(s)) addSpec(s, line.matrix[hh][s]); }
+          }
+        }
+      }
+      var prod = f.production || {};
+      for(var d in prod){
+        if(!prod.hasOwnProperty(d)) continue;
+        if(del[d]) continue;
+        var rec = prod[d]; if(!rec || typeof rec !== 'object') continue;
+        var ents = Object.prototype.toString.call(rec.entries) === '[object Array]' ? rec.entries : null;
+        if(ents && ents.length){
+          for(var i = 0; i < ents.length; i++){
+            var e = ents[i] || {};
+            if(e._deleted) continue;
+            var el = e.lines || {};
+            for(var n2 in el){ if(el.hasOwnProperty(n2)) addLine(el[n2]); }
+          }
+        } else {
+          var ls = rec.lines || {};
+          for(var n in ls){ if(ls.hasOwnProperty(n)) addLine(ls[n]); }
+        }
+      }
+      /* 保留「只有发货没有产出」的规格行（produced 归 0，delivered 不丢） */
+      for(var ok in old){
+        if(!old.hasOwnProperty(ok) || fn[ok]) continue;
+        var od = +((old[ok] || {}).delivered) || 0;
+        if(od > 0) fn[ok] = { produced:0, delivered:od };
       }
       f.finished = fn;
     }
@@ -15350,13 +15406,15 @@ var WL_FLOW_IMG = {
     function prod_syncFinished(f){
       try{
         if(!f) return f;
-        var p = f.production || {}, n = 0;
-        for(var k in p){ if(p.hasOwnProperty(k)){ n++; break; } }
-        if(!n) return f;
+        /* ★PROD-FIN-TRUTH-20261205：只要有 production 对象（哪怕全是空壳日记录）就重建，
+           不能因为「有键就跳过」而放过脏 finished；同时也保证没有生产记录的项目产出归 0。 */
         prod_recomputeFinished(f);
       }catch(e){}
       return f;
     }
+    /* 暴露给安装模块 / 看板：它们拿到的 f 必须先按真实生产记录校正 finished 再算比例 */
+    window.prod_syncFinished = prod_syncFinished;
+    window.prod_recomputeFinished = prod_recomputeFinished;
     /* ================= ★PROD-PE-APPEND-20261204：每日生产改成「流水式多行记录」 =================
        用户 2026-12-04 明确要求：同一天多次保存必须【新增一行记录】，绝不能覆盖之前那一行。
        数据结构（向后兼容，旧数据不用迁移）：
@@ -88449,6 +88507,10 @@ window.ganttSetLang=function(lang){ window.CUR_LANG=lang; try{ if(window.parent 
       var gh = inst_buildGanttHouses(f) || [];
       var demand = 0, installed = 0;
       gh.forEach(function(h){ demand += (+h.panels||0); installed += (+h.done||0); });
+      /* ★PROD-FIN-TRUTH-20261205：看板【绝不允许】直接信任持久化的 f.finished ——
+         它可能残留历史脏值（老街项目实际只有 204 片，finished 却是 8333 片 → 22.2% 假进度）。
+         先按真实每日生产记录重建，再统计；无生产记录时 produced 自然为 0。 */
+      try{ if(typeof window.prod_syncFinished === 'function') window.prod_syncFinished(f); }catch(e){}
       var produced = 0; var fn = (f && f.finished) || {};
       for(var sp in fn){ if(fn.hasOwnProperty(sp)) produced += (+((fn[sp]&&fn[sp].produced)||0)); }
       return {
