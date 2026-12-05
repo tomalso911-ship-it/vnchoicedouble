@@ -65899,6 +65899,9 @@ function reloadSession(silent){
         else if(cur === 'won' && typeof loadWon === 'function'){ loadWon(); }
         else if(cur === 'users' && typeof loadUsers === 'function'){ loadUsers(); }
         else if(cur === 'approvals' && typeof loadApprovals === 'function'){ loadApprovals(); }
+        /* ★LIB-CONTRACT-HARD-20261205：资料库也必须重绘——否则管理员把 4.2 合同文档
+           改成【隐藏】后，正停留在资料库的用户仍看到旧的合同文件夹/文件。 */
+        else if(cur === 'library' && typeof window.lib_refresh === 'function'){ window.lib_refresh(true); }
         // Won 视图未激活时表格不存在，仅同步折叠状态标记；下次渲染会自动应用
         if(typeof applyWonColPerm === 'function'){ applyWonColPerm(); }
         if(cur && typeof switchView === 'function' && !viewAllowed(cur)){
@@ -66807,8 +66810,8 @@ function submitAuth() {
   }
   function lib_scopeLvForKey(k){
     if (k === 'lib_cost') return lib_costLv();
-    if (!LIB_PROJECT_ID) return _libTriAdmin() ? 'edit' : 'hide';
-    if (_libTriAdmin()) return 'edit';
+    /* ★LIB-CONTRACT-HARD：项目页一律按面板存储值，超户不再绕过 hide */
+    if (!LIB_PROJECT_ID) return 'hide';
     var lv = (typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, k) : 'hide';
     /* ★LIB-PERM2-20261205：4.1 独立项目资料只有 隐藏/可见 两档 ——
        历史数据里存过 'edit' 的，一律降级为「可见(view)」（防止旧账号继续拥有上传/删除权）。 */
@@ -66828,24 +66831,39 @@ function submitAuth() {
     return 'lib';
   }
   function lib_fileCanEdit(f){
-    if (_libTriAdmin()) return true;
+    /* ★LIB-CONTRACT-HARD：超户同样按面板授权，hide/view 均不可改 */
     var k = lib_fileKey(f);
     if (k === 'lib_cost') return lib_costLv() === 'edit';
-    if (!LIB_PROJECT_ID) return false;
+    /* 公用资料（无项目）仍由三人组维护；项目资料按面板授权，超户不再绕过 */
+    if (!LIB_PROJECT_ID) return _libTriAdmin();
     /* ★LIB-PERM2-20261205：lib 只有 隐藏/可见 —— 普通项目资料不再有编辑权（旧 'edit' 降级为只读） */
     if (k === 'lib') return false;
     return (typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, k) === 'edit' : false;
   }
   /* ★PERM-CONTRACT-FOLDER-20261123：合同文档「查看」只能预览，禁止下载（编辑才可下载） */
   function lib_canDownload(f){
-    if (_libTriAdmin()) return true;
     if (lib_isContractFile(f)){
+      /* ★LIB-CONTRACT-HARD：hide 时连超户也不能下载/打开合同文件 */
+      if (LIB_TAB === 'project' && LIB_PROJECT_ID && !lib_contractVisible()) return false;
       return !!LIB_PROJECT_ID && (typeof permLvProj === 'function') && permLvProj(LIB_PROJECT_ID, 'contract') === 'edit';
     }
+    if (_libTriAdmin()) return true;
     return true;
   }
   function lib_canEdit(){
     return lib_scopeLv() === 'edit';
+  }
+  /* ★LIB-CONTRACT-HARD-20261205（用户 2026-12-05：合同文档选【隐藏】后用户仍能看到）：
+     合同权限一律按【授权面板实际存储值】判定——tom/cuong/james/admin 也不再有超户绕过
+     （与服务端 lib_file_level 同口径），杜绝「面板隐藏、页面仍显示」。 */
+  function lib_contractLv(pid){
+    pid = pid || LIB_PROJECT_ID;
+    if (!pid) return 'hide';
+    return (typeof permLvProj === 'function') ? permLvProj(pid, 'contract') : 'hide';
+  }
+  function lib_contractVisible(pid){
+    var lv = lib_contractLv(pid);
+    return lv === 'view' || lv === 'edit';
   }
   /* ★PERM-RO-FREEZE-20261204：把「资料库能否编辑」暴露给全局只读层（lib_* 都在本闭包里） */
   window.__libCanEdit = function(){ try{ return lib_canEdit(); }catch(e){ return true; } };
@@ -66862,7 +66880,7 @@ function submitAuth() {
      规则 = 只要还有任一项目的 lib 或 contract 不是 hide 就出现；全隐藏 → 整页签不渲染。
      三巨头（tom/cuong/james）恒为 true，不受影响。 */
   function lib_projectTabAllowed(){
-    try{ if (_libTriAdmin()) return true; }catch(e){ return true; }
+    /* ★LIB-CONTRACT-HARD：4.1 全部隐藏时连超户也不显示该页签（面板即真相） */
     try{
       /* ★LIB-PERM2-20261205：只看 4.1 lib —— 它=隐藏时整页签消失，contract 已被强制隐藏 */
       if (typeof window._anyProjModVisible === 'function') return window._anyProjModVisible(['lib']);
@@ -67075,21 +67093,22 @@ function submitAuth() {
        现在在条目构造前先做文件级权限过滤：
          · 项目页（project）：lib=hide 的普通资料不出现；contract=hide 的合同文件不出现；
          · 公用资料/成本核算页不受此过滤（各有自己的门控）。
-       三巨头（tom/cuong/james）不参与过滤，保持全量。 */
+       ★LIB-CONTRACT-HARD-20261205：合同(contract=hide)一律剔除，含超户与旧缓存，
+       不再给 tom/cuong/james/admin 任何绕过。 */
     var SRC = (LIB_FILES || []);
     try{
       if (LIB_TAB === 'project'){
-        var _triAdm = _libTriAdmin();
-        if (!_triAdm){
-          var _filt = [];
-          SRC.forEach(function(ff){
-            var _isC = lib_isContractFile(ff);
-            var _pk = _isC ? 'contract' : 'lib';
-            var _lv = (LIB_PROJECT_ID && typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, _pk) : 'hide';
-            if (_lv !== 'hide') _filt.push(ff);
-          });
-          SRC = _filt;
-        }
+        var _filt = [];
+        SRC.forEach(function(ff){
+          if (lib_isContractFile(ff)){
+            /* 合同文档：只看 4.2，hide 时绝不进入任何视图（含搜索） */
+            if (lib_contractVisible()) _filt.push(ff);
+            return;
+          }
+          var _lv = (LIB_PROJECT_ID && typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, 'lib') : 'hide';
+          if (_lv !== 'hide') _filt.push(ff);
+        });
+        SRC = _filt;
       }
     }catch(e){}
     var q = (LIB_FILTER || '').toLowerCase();
@@ -67138,8 +67157,8 @@ function submitAuth() {
        占位行(filename='')永不显示；真实合同文件已在上归入本文件夹。 */
     try{
       if (LIB_TAB === 'project' && LIB_PROJECT_ID && depth === 0){
-        var _contractLv = (typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, 'contract') : 'hide';
-        if (_libTriAdmin() || _contractLv === 'view' || _contractLv === 'edit'){
+        /* ★LIB-CONTRACT-HARD：只有 4.2 = 只读/编辑 才建虚拟文件夹；超户一视同仁 */
+        if (lib_contractVisible()){
           if (!map[LIB_CONTRACT_DIR]){
             map[LIB_CONTRACT_DIR] = { type:'folder', name: LIB_CONTRACT_DIR,
               label: (typeof _permTr === 'function' ? _permTr('perm_p_contract', '合同文档') : '合同文档'),
@@ -67157,8 +67176,10 @@ function submitAuth() {
   function lib_filesUnder(path){
     var pre = lib_normPath(path) + '/';
     if (LIB_TAB === 'cost') pre = lib_joinPath(LIB_COST_DIR, path) + '/';
-    /* ★PERM-CONTRACT-FOLDER-20261123：合同文档虚拟文件夹内的合同文件(original_name 无路径前缀) */
+    /* ★PERM-CONTRACT-FOLDER-20261123：合同文档虚拟文件夹内的合同文件(original_name 无路径前缀)
+       ★LIB-CONTRACT-HARD-20261205：hide 时即使旧缓存/脚本直接进目录也不返回任何文件 */
     if (lib_inContractDir(path)){
+      if (LIB_TAB === 'project' && LIB_PROJECT_ID && !lib_contractVisible()) return [];
       return (LIB_FILES||[]).filter(function(f){ return f.is_contract && !!f.filename; });
     }
     return (LIB_FILES||[]).filter(function(f){ return lib_relPath(f).indexOf(pre) === 0; });
@@ -74684,6 +74705,10 @@ function submitAuth() {
 
   /* ---------- 目录导航（进入 / 上一级 / 面包屑） ---------- */
   window.lib_goDir = function(path){
+    /* ★LIB-CONTRACT-HARD-20261205：合同隐藏时禁止进入合同目录（含脚本/旧 DOM 绕过） */
+    try{
+      if (LIB_TAB === 'project' && LIB_PROJECT_ID && lib_inContractDir(path) && !lib_contractVisible()) path = '';
+    }catch(e){}
     LIB_CWD = lib_normPath(path);
     LIB_SELECTED = null; LIB_SEL = []; LIB_ANCHOR = null;
     LIB_FILTER = '';
@@ -74998,6 +75023,8 @@ function submitAuth() {
 
   window.lib_view = function(id){
     var f = lib_fileById(id); if(!f) return;
+    /* ★LIB-CONTRACT-HARD-20261205：合同隐藏时禁止预览/打开（含脚本直接调用） */
+    if (LIB_TAB === 'project' && LIB_PROJECT_ID && lib_isContractFile(f) && !lib_contractVisible()) return;
     var ov = document.getElementById('libviewOv');
     var body = document.getElementById('libviewBody');
     var title = document.getElementById('libviewTitle');
@@ -75247,6 +75274,10 @@ function submitAuth() {
 
   window.lib_loadFiles = function(){
     var url = '/api/library/files' + (LIB_PROJECT_ID ? '?project_id=' + LIB_PROJECT_ID : '');
+    /* ★LIB-CONTRACT-HARD-20261205：切换项目/权限变化时先清空旧缓存，
+       避免上一个项目的合同文件在本次响应回来前闪现；_t 防浏览器缓存旧列表。 */
+    LIB_FILES = [];
+    url += (url.indexOf('?') >= 0 ? '&' : '?') + '_t=' + Date.now();
     libApi(url).then(function(data){
       LIB_FILES = Array.isArray(data) ? data : [];
       // ★LIB-COST-20261104：成本核算页只保留「成本核算/」目录下的文件
@@ -75513,6 +75544,9 @@ function submitAuth() {
     }
     lib_confirmRefresh();
   }
+  /* ★LIB-CONTRACT-HARD-20261205：权限实时刷新(reloadSession)需要重绘资料库，
+     否则管理员刚把 4.2 改成隐藏，已打开资料库的用户仍看到旧合同文件夹。 */
+  window.lib_refresh = lib_refresh;
 
   window.renderLibrary = function(){
     libCheckEdit();
