@@ -66813,6 +66813,17 @@ function submitAuth() {
   }
   function libFormatDate(s){ if(!s) return '-'; return s.replace(/-/g,'/').replace(' ', ' '); }
 
+  /* ★LIB-HIDE-20261205：「独立项目资料」页签是否还该出现。
+     规则 = 只要还有任一项目的 lib 或 contract 不是 hide 就出现；全隐藏 → 整页签不渲染。
+     三巨头（tom/cuong/james）恒为 true，不受影响。 */
+  function lib_projectTabAllowed(){
+    try{ if (_libTriAdmin()) return true; }catch(e){ return true; }
+    try{
+      if (typeof window._anyProjModVisible === 'function') return window._anyProjModVisible(['lib','contract']);
+    }catch(e){}
+    return true;
+  }
+  window.__libProjectTabAllowed = lib_projectTabAllowed;
   function lib_renderTabs(){
     var box = document.getElementById('lib-tabs'); if(!box) return;
     box.innerHTML = '';
@@ -66825,6 +66836,12 @@ function submitAuth() {
     tabs.forEach(function(t){
       if (t.perm && !_libTriAdmin() && lib_costLv() === 'hide'){
         if (LIB_TAB === t.k){ LIB_TAB = 'project'; }
+        return;
+      }
+      /* ★LIB-HIDE-20261205：4.1 独立项目资料 = 隐藏（且没有任何项目的 lib/contract 可见）
+         → 该页签根本不渲染；当前若停在它上面，自动落到「公用资料」。 */
+      if (t.k === 'project' && !lib_projectTabAllowed()){
+        if (LIB_TAB === 'project'){ LIB_TAB = 'common'; }
         return;
       }
       var d = document.createElement('div');
@@ -67005,11 +67022,34 @@ function submitAuth() {
   }
   // 当前视图条目：{ folders:[{name,path,count,size,modified,uploader}], files:[...], search:bool }
   function lib_entries(){
+    /* ★LIB-HIDE-20261205（用户 2026-12-05：4.1「独立项目资料」设为【隐藏】，用户仍然能看到）：
+       根因——lib 项的 hide 只作用在「能不能编辑（lib_fileCanEdit / lib_canDownload）」，
+       文件照旧列出来、照旧能预览，等于没隐藏。
+       现在在条目构造前先做文件级权限过滤：
+         · 项目页（project）：lib=hide 的普通资料不出现；contract=hide 的合同文件不出现；
+         · 公用资料/成本核算页不受此过滤（各有自己的门控）。
+       三巨头（tom/cuong/james）不参与过滤，保持全量。 */
+    var SRC = (LIB_FILES || []);
+    try{
+      if (LIB_TAB === 'project'){
+        var _triAdm = _libTriAdmin();
+        if (!_triAdm){
+          var _filt = [];
+          SRC.forEach(function(ff){
+            var _isC = lib_isContractFile(ff);
+            var _pk = _isC ? 'contract' : 'lib';
+            var _lv = (LIB_PROJECT_ID && typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, _pk) : 'hide';
+            if (_lv !== 'hide') _filt.push(ff);
+          });
+          SRC = _filt;
+        }
+      }
+    }catch(e){}
     var q = (LIB_FILTER || '').toLowerCase();
     // 搜索模式：跨层级递归匹配，平铺展示，名称里带上相对路径便于区分
     if(q){
       var hit = [];
-      (LIB_FILES||[]).forEach(function(f){
+      SRC.forEach(function(f){
         /* ★PERM-CONTRACT-FOLDER-20261123：空合同占位不出现在任何视图（含搜索） */
         if(f.is_contract && !f.filename) return;
         if(lib_relPath(f).toLowerCase().indexOf(q) >= 0) hit.push(f);
@@ -67018,7 +67058,7 @@ function submitAuth() {
     }
     var cwdParts = lib_pathParts(lib_cwdAbs()), depth = cwdParts.length;
     var files = [], map = {}, order = [];
-    (LIB_FILES||[]).forEach(function(f){
+    SRC.forEach(function(f){
       /* ★PERM-CONTRACT-FOLDER-20261123：未上传的合同占位(filename='')不再作为散落文件卡片显示 */
       if (f.is_contract && !f.filename) return;
       var parts = lib_pathParts(lib_relPath(f));
@@ -75116,6 +75156,10 @@ function submitAuth() {
   };
 
   window.lib_switchTab = function(k){
+    /* ★LIB-HIDE-20261205：页签被隐藏时，连脚本/旧 DOM 直接调用也不许进入 */
+    if (k === 'project'){
+      try{ if (typeof lib_projectTabAllowed === 'function' && !lib_projectTabAllowed()) k = 'common'; }catch(e){}
+    }
     LIB_TAB = k;
     LIB_PROJECT_ID = null;
     LIB_SELECTED = null; LIB_SEL = []; LIB_ANCHOR = null;
