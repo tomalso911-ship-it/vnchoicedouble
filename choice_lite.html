@@ -36190,14 +36190,14 @@ var PROD_EQUIP_FAULT_KB = {
   .appr-count { font-weight:600; color:var(--appr-orange-d); }
   .appr-table-wrap { width:100%; overflow-x:auto; background:#fff; border:1px solid #f1e4d8; border-radius:12px; box-shadow:0 1px 4px rgba(0,0,0,.04); }
   table.appr-table { width:100%; border-collapse:collapse; font-size:13px; min-width:920px; }
-  table.appr-table thead th { position:sticky; top:0; background:var(--appr-orange); color:#fff; text-align:left; padding:10px 12px; font-weight:600; white-space:nowrap; border-bottom:2px solid #e0741a; }
+  table.appr-table thead th { position:sticky; top:0; background:var(--appr-orange); color:#fff; text-align:left; padding:5px 8px; font-weight:600; white-space:nowrap; border-bottom:2px solid #e0741a; }
   table.appr-table thead th .th-inner { display:flex; flex-direction:column; gap:6px; }
   table.appr-table thead th .th-label { display:flex; align-items:center; gap:6px; cursor:pointer; user-select:none; }
   table.appr-table thead th .th-sort { font-size:10px; opacity:.85; }
   table.appr-table thead th .th-filter { display:flex; }
   table.appr-table thead th input.th-filter-input { width:100%; min-width:70px; box-sizing:border-box; border:1px solid #EEBCBC; border-radius:14px; padding:3px 9px; font-size:12px; color:#333; background:#fff7f0; }
   table.appr-table thead th input.th-filter-input::placeholder { color:#c79b78; }
-  table.appr-table tbody td { padding:10px 12px; border-bottom:1px solid #f3ece3; color:#444; vertical-align:middle; max-width:280px; }
+  table.appr-table tbody td { padding:5px 8px; border-bottom:1px solid #f3ece3; color:#444; vertical-align:middle; max-width:280px; line-height:1.25; }
   table.appr-table tbody tr { cursor:pointer; transition:background .15s; }
   /* 斑马纹与悬停高亮：与用户列表同一方案（偶数行淡粉、奇数行白、悬停淡黄） */
   table.appr-table tbody tr:nth-child(even) { background:#fff0f5; }
@@ -36222,12 +36222,21 @@ var PROD_EQUIP_FAULT_KB = {
   .appr-col-action { width:150px; text-align:center; }
   table.appr-table td.appr-col-action { white-space:nowrap; }
   .appr-cell-title { font-weight:600; color:#333; }
-  /* ★APPR-CC-20261205：项目名称列（窄显示 + 悬停看全名）、知会人列（当前用户高亮蓝） */
-  .appr-cell-project { max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#37474f; font-size:12px; }
+  /* ★APPR-DISPLAY-20261205（用户要求）：
+     ① 项目名称列宽度减半（210→105px），文字折成最多两行；
+     ② 审批人列强制一行（只显示 Cuong，tom/james 不展示）；
+     ③ 知会人列当前用户高亮蓝。 */
+  .appr-cell-project { width:105px; min-width:105px; max-width:105px; white-space:normal;
+    line-height:1.25; color:#37474f; font-size:12px; }
+  /* td 的 display 被表格布局强制为 table-cell，line-clamp 必须落在内部 span 上 */
+  .appr-prj-text { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+    overflow:hidden; word-break:break-word; line-height:1.25; }
+  .appr-cell-approvers .appr-cell-avatars { flex-wrap:nowrap; }
   .appr-notify-me { background:#e3f2fd !important; color:#1565c0 !important; border:1px solid #90caf9; }
   .appr-notify-me .dot { background:#1565c0 !important; }
   .appr-cell-avatars { display:flex; flex-wrap:wrap; gap:4px; }
   .appr-cell-avatars .appr-avatar { font-size:11px; }
+  table.appr-table .appr-avatar { padding:2px 7px; line-height:1.2; }
   .appr-op { display:inline-flex; gap:6px; }
   .appr-op .appr-mini { border:none; border-radius:16px; padding:5px 14px; font-size:12px; cursor:pointer; font-weight:600; }
   .appr-op .appr-mini.approve { background:#1a9d52; color:#fff; }
@@ -50075,7 +50084,18 @@ function renderApprovals(){
   listEl.innerHTML = rows.map(function(x, i){
     var _selOn = APPR_SEL_MODE && !!APPR_SEL_IDS[String(x.id)];
     var approvers = parseApprovers(x);
-    var avHtml = approvers.map(function(a){ return '<span class="appr-avatar"><span class="dot"></span>'+(userNameById(a)||a)+'</span>'; }).join('');
+    /* ★APPR-DISPLAY-20261205（用户要求）：审批人列只占一行 ——
+       tom/james 虽然仍收到审批报告，但表格不展示；只体现 cuong。
+       若该审批没有 cuong（其它类型审批），则退而显示第一个非 tom/james 的审批人。 */
+    var _avShown = approvers.filter(function(a){
+      var s = String(a).trim().toLowerCase();
+      return s !== 'tom' && s !== 'james';
+    });
+    var _avCuong = _avShown.filter(function(a){ return String(a).trim().toLowerCase() === 'cuong'; });
+    var _avPick = _avCuong.length ? _avCuong.slice(0,1) : _avShown.slice(0,1);
+    var avHtml = _avPick.map(function(a){
+      return '<span class="appr-avatar"><span class="dot"></span>'+escapeHtml(userNameById(a)||a)+'</span>';
+    }).join('') || '<span style="color:#aaa">-</span>';
     /* ★APPR-CC-20261205：项目名称 + 知会人（知会人含当前用户时高亮，便于其去催办） */
     var _prjText = apprProjectName(x);
     var _meName = (authUser && authUser.username) || '';
@@ -50117,8 +50137,8 @@ function renderApprovals(){
       '<td>'+escapeHtml(userNameById(x.requester)||x.requester||'-')+'</td>'+
       '<td>'+escapeHtml(x.created_at||'-')+'</td>'+
       '<td class="appr-cell-title">'+escapeHtml(apprTranslateTitle(x))+persistBadge+'</td>'+
-      '<td class="appr-cell-project" title="'+escapeHtml(_prjText)+'">'+escapeHtml(_prjText)+'</td>'+
-      '<td><div class="appr-cell-avatars">'+avHtml+'</div></td>'+
+      '<td class="appr-cell-project" title="'+escapeHtml(_prjText)+'"><span class="appr-prj-text">'+escapeHtml(_prjText)+'</span></td>'+
+      '<td class="appr-cell-approvers"><div class="appr-cell-avatars">'+avHtml+'</div></td>'+
       '<td><div class="appr-cell-avatars">'+notifyHtml+'</div></td>'+
       '<td class="appr-cell-note">'+escapeHtml(apprTranslateResultNote(x))+'</td>'+
       '<td><span class="appr-badge '+statusBadgeClass(x.status)+'">'+statusText(x.status)+'</span></td>'+
