@@ -36222,6 +36222,10 @@ var PROD_EQUIP_FAULT_KB = {
   .appr-col-action { width:150px; text-align:center; }
   table.appr-table td.appr-col-action { white-space:nowrap; }
   .appr-cell-title { font-weight:600; color:#333; }
+  /* ★APPR-CC-20261205：项目名称列（窄显示 + 悬停看全名）、知会人列（当前用户高亮蓝） */
+  .appr-cell-project { max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#37474f; font-size:12px; }
+  .appr-notify-me { background:#e3f2fd !important; color:#1565c0 !important; border:1px solid #90caf9; }
+  .appr-notify-me .dot { background:#1565c0 !important; }
   .appr-cell-avatars { display:flex; flex-wrap:wrap; gap:4px; }
   .appr-cell-avatars .appr-avatar { font-size:11px; }
   .appr-op { display:inline-flex; gap:6px; }
@@ -38559,7 +38563,8 @@ var I18N = {
              appr_resolved_by:"审批人", appr_resolved_at:"审批时间", appr_empty:"暂无审批事项",
              appr_icon:"审批",
              appr_col_no:"序号", appr_col_requester:"发起人", appr_col_time:"发起时间",
-             appr_col_content:"待审批内容", appr_col_approvers:"审批人", appr_col_result:"审批结果",
+             appr_col_content:"待审批内容", appr_col_project:"项目名称", appr_col_approvers:"审批人",
+             appr_col_notify:"知会人", appr_col_result:"审批结果",
              appr_col_status:"审批状态", appr_col_resolved:"审批时间", appr_col_action:"操作",
              appr_filter_ph:"筛选…", appr_sort_asc:"升序", appr_sort_desc:"降序", appr_no_result:"无匹配结果",
              appr_ctx_delete:"删除该审批", appr_del_confirm:"确定删除该审批单？删除后不可恢复。",
@@ -39391,7 +39396,8 @@ crm_yes:"是", crm_no_yes:"否", lostRestore:"转回至潜在项目", lostRestor
              appr_resolved_by:"Resolved by", appr_resolved_at:"Resolved at", appr_empty:"No approval items",
              appr_icon:"Approval",
              appr_col_no:"#", appr_col_requester:"Applicant", appr_col_time:"Requested At",
-             appr_col_content:"Content", appr_col_approvers:"Approvers", appr_col_result:"Result",
+             appr_col_content:"Content", appr_col_project:"Project", appr_col_approvers:"Approvers",
+             appr_col_notify:"Notified", appr_col_result:"Result",
              appr_col_status:"Status", appr_col_resolved:"Resolved At", appr_col_action:"Action",
              appr_filter_ph:"Filter…", appr_sort_asc:"Asc", appr_sort_desc:"Desc", appr_no_result:"No matches",
              appr_ctx_delete:"Delete approval", appr_del_confirm:"Delete this approval? This cannot be undone.",
@@ -40225,7 +40231,8 @@ crm_yes:"Yes", crm_no_yes:"No", lostRestore:"Restore to Prospect", lostRestoreTi
              appr_resolved_by:"Người duyệt", appr_resolved_at:"Thời gian duyệt", appr_empty:"Không có mục phê duyệt",
              appr_icon:"Phê duyệt",
              appr_col_no:"STT", appr_col_requester:"Người đề xuất", appr_col_time:"Thời gian đề xuất",
-             appr_col_content:"Nội dung chờ duyệt", appr_col_approvers:"Người phê duyệt", appr_col_result:"Kết quả",
+             appr_col_content:"Nội dung chờ duyệt", appr_col_project:"Dự án", appr_col_approvers:"Người phê duyệt",
+             appr_col_notify:"Người được báo", appr_col_result:"Kết quả",
              appr_col_status:"Trạng thái", appr_col_resolved:"Thời gian duyệt", appr_col_action:"Thao tác",
              appr_filter_ph:"Lọc…", appr_sort_asc:"Tăng dần", appr_sort_desc:"Giảm dần", appr_no_result:"Không có kết quả",
              appr_ctx_delete:"Xóa phê duyệt", appr_del_confirm:"Xóa yêu cầu phê duyệt này? Không thể hoàn tác.",
@@ -42468,6 +42475,15 @@ function wonDetailLinkCell(p, field, labelKey) {
     perm_c_eq_dividend:    { zh: '分红记录', en: 'Dividend records', vi: 'Hồ sơ cổ tức' },
     // ★PERM-V2-APP-PROJ-20261019：审批已迁到「按项目授权」，公共模块不再有该项（键保留仅作兼容）
     perm_c_approval:       { zh: '审批（已移至按项目授权）', en: 'Approvals (moved to per-project)', vi: 'Phê duyệt (đã chuyển sang theo dự án)' },
+    // ★APPR-CC-20261205：公共模块 6.5 —— 设为知会人（所有审批都送达该用户）
+    perm_c_usr_notify:          { zh: '设置为知会人吗？（开启后所有审批都会发送给该用户，由该用户提醒审批人完成）', en: 'Notify on all approvals (this user receives every approval and reminds the approvers)', vi: 'Nhận thông báo mọi phê duyệt (người này nhận mọi phiếu và nhắc người duyệt hoàn tất)' },
+    perm_c_usr_notify_on:       { zh: '是（知会所有审批）', en: 'Yes (notify all)', vi: 'Có (báo mọi phê duyệt)' },
+    perm_c_usr_notify_off:      { zh: '否', en: 'No', vi: 'Không' },
+    perm_p_appr_view:           { zh: '可见', en: 'Visible', vi: 'Hiển thị' },
+    // ★APPR-CC-20261205：知会人催办入口
+    appr_remind_btn:            { zh: '提醒审批人', en: 'Remind approvers', vi: 'Nhắc người duyệt' },
+    appr_remind_done:           { zh: '已提醒审批人', en: 'Approvers reminded', vi: 'Đã nhắc người duyệt' },
+    appr_cc_badge:              { zh: '知会', en: 'CC', vi: 'CC' },
     // 公共模块：其它文案
     perm_common_legend:  { zh: '按模块统一授权：隐藏 / 查看（只读，看得见但改不了）/ 编辑（可增删改）。', en: 'Per-module: hide / view (read-only) / edit (full).', vi: 'Theo mô-đun: ẩn / xem (chỉ đọc) / sửa.' },
     perm_legacy_summary: { zh: '旧版区块权限（过渡保留，含「用户与授权」USR-*，阶段 6 清理）', en: 'Legacy block permissions (kept temporarily, incl. USR-*)', vi: 'Quyền khối cũ (tạm giữ, gồm USR-*)' },
@@ -48847,7 +48863,11 @@ var COMMON_PERM_DEFS = [
       {k:'usr_l1', block:'USR-L1', n:'用户列表',          o:['hide','view'], d:'hide', labelKey:'perm_c_usr_l1_company', labels:{view:'显示用户列表'}},
       {k:'usr_d1', block:'USR-D1', n:'编辑用户权限（弹窗）', o:['hide','edit'], d:'hide', labelKey:'perm_c_usr_d1_allow', labels:{edit:'允许编辑'}},
       {k:'usr_d2', block:'USR-D2', n:'新增用户',          o:['hide','edit'], d:'hide', labelKey:'perm_c_usr_d2_allow', labels:{edit:'允许新增'}},
-      {k:'usr_d3', block:'USR-D3', n:'删除/停用用户',      o:['hide','edit'], d:'hide', labelKey:'perm_c_usr_d3_allow', labels:{edit:'允许删除/停用'}}
+      {k:'usr_d3', block:'USR-D3', n:'删除/停用用户',      o:['hide','edit'], d:'hide', labelKey:'perm_c_usr_d3_allow', labels:{edit:'允许删除/停用'}},
+      /* ★APPR-CC-20261205（用户 2026-12-05）：6.5 设为知会人 —— 是=所有审批都送达该用户 */
+      {k:'usr_notify', n:'设置为知会人吗？（开启后所有审批都会发送给该用户，由该用户提醒审批人完成）',
+        o:['hide','edit'], d:'hide', labels:{hide:'否', edit:'是（知会所有审批）'},
+        labelKeys:{hide:'perm_c_usr_notify_off', edit:'perm_c_usr_notify_on'}}
   ]}
 ];
 var COMMON_LEVEL_LABEL = { hide:'隐藏', view:'查看（只读）', edit:'编辑（可修改）' };
@@ -48927,7 +48947,7 @@ function buildCommonPerm(uid){
       const cur = levelOf(it);
       const opts = it.o.map(function(o){
         const lbl = (it.labels && it.labels[o])
-          ? _permTr(it.labelKey || ('perm_c_' + it.k + '_' + o), it.labels[o])
+          ? _permTr((it.labelKeys && it.labelKeys[o]) || it.labelKey || ('perm_c_' + it.k + '_' + o), it.labels[o])
           : _permTr('perm_lv_' + o, COMMON_LEVEL_LABEL[o] || o);
         return `<option value="${o}"${o===cur?' selected':''}>${lbl}</option>`;
       }).join('');
@@ -49002,7 +49022,9 @@ var PROJ_PERM_DEFS = [
       {k:'contract', n:'合同文档',     o:['hide','view','edit'], d:'hide', lbl:{view:'只读'}}
   ]},
   { mod:'perm_g_approval', rows:[
-      {k:'approval', n:'审批中心（编辑 = 可处理本项目相关审批）', o:['hide','view','edit'], d:'hide'}
+      /* ★APPR-PROJ-20261205（用户要求）：删除「编辑」档位，只保留 隐藏 / 可见。
+         可见 = 可看本项目相关审批；隐藏 = 只有该流程参与者（发起人/审批人/知会人）才看得到。 */
+      {k:'approval', n:'审批中心（可见 = 可看本项目相关审批）', o:['hide','view'], d:'hide', lbl:{view:'可见'}, lblKey:'perm_p_appr_view'}
   ]}
 ];
 
@@ -49017,6 +49039,8 @@ function _projLevelOf(store, it){
   /* ★LIB-PERM2-20261205：lib 现在只有 隐藏/可见 两档（没有 edit 了）。
      历史数据里存过 'edit' 的账号一律按「可见(view)」处理，绝不能因为不在白名单而被吞成 hide。 */
   if (it.k === 'lib' && d === 'edit') return { decision: 'view', approvers: appr };
+  /* ★APPR-PROJ-20261205：历史 approval='edit' 一律降级为「可见」，面板不再有编辑档 */
+  if (it.k === 'approval' && d === 'edit') return { decision: 'view', approvers: appr };
   if (d && it.o.indexOf(d) >= 0) return { decision: d, approvers: appr };
   // ★PROJ-HIDE-DEF-20261019（用户要求）：未单独设置 / 值非法 = 默认「隐藏」
   return { decision: 'hide', approvers: [] };
@@ -49038,8 +49062,10 @@ function _renderProjRows(scopeId, store, mode){
       const selVal = cur.decision;
       const opts = it.o.slice();
       const optHtml = opts.map(function(o){
-        /* ★LIB-PERM2-20261205：lib/contract 用自定义文案（可见 / 只读），其余仍走全局标签 */
-        const lbl = (it.lbl && it.lbl[o]) ? it.lbl[o] : _permTr('perm_lv_' + o, _LV_FALLBACK[o] || o);
+        /* ★LIB-PERM2-20261205：lib/contract/approval 用自定义文案（可见 / 只读），其余走全局标签 */
+        const lbl = (it.lbl && it.lbl[o])
+          ? _permTr(it.lblKey || ('perm_p_' + it.k + '_' + o), it.lbl[o])
+          : _permTr('perm_lv_' + o, _LV_FALLBACK[o] || o);
         const selected = (cur.decision === o);
         return `<option value="${o}"${selected?' selected':''}>${lbl}</option>`;
       }).join('');
@@ -49634,7 +49660,8 @@ function loadApprovals(){
       return r.json();
     })
     .then(function(d){
-      APPROVAL_ITEMS = (d && d.items) || [];
+      /* ★APPR-PROJ-20261205：按项目授权过滤——隐藏的项目只有参与者看得到 */
+      APPROVAL_ITEMS = ((d && d.items) || []).filter(function(x){ return apprCanSee(x); });
       APPROVAL_BY_ID = {};
       APPROVAL_ITEMS.forEach(function(x){ APPROVAL_BY_ID[x.id] = x; });
       try {
@@ -49774,7 +49801,10 @@ function apprColumns(){
     { key:'requester',  label:t.appr_col_requester, sortable:true,  filterable:true },
     { key:'created_at', label:t.appr_col_time,      sortable:true,  filterable:true },
     { key:'title',      label:t.appr_col_content,   sortable:true,  filterable:true },
+    /* ★APPR-CC-20261205：项目名称 + 知会人两列（三语 key 在主字典 appr_col_project / appr_col_notify） */
+    { key:'project',    label:t.appr_col_project||'项目名称', sortable:true, filterable:true },
     { key:'approvers',  label:t.appr_col_approvers, sortable:false, filterable:true },
+    { key:'notify',     label:t.appr_col_notify||'知会人',    sortable:false, filterable:true },
     { key:'result_note',label:t.appr_col_result,    sortable:false, filterable:true },
     { key:'status',     label:t.appr_col_status,    sortable:true,  filterable:true },
     { key:'resolved_at',label:t.appr_col_resolved,  sortable:true,  filterable:true },
@@ -49787,7 +49817,69 @@ function apprColumns(){
   return cols;
 }
 
+/* ★APPR-CC-20261205：审批所属项目 —— 优先顶层 project_id，其次 payload.project（收货单等）
+   项目名称格式与签约项目一致：合同编号 · 客户 · 省份。 */
+function apprProjectId(x){
+  if (!x) return 0;
+  if (x.project_id) return x.project_id;
+  var pl = null;
+  try { pl = (typeof x.payload === 'string') ? JSON.parse(x.payload || '{}') : (x.payload || {}); } catch(e){}
+  if (!pl || typeof pl !== 'object') return 0;
+  return pl.project || pl.project_id || 0;
+}
+function apprProjectName(x){
+  if (x && x.project_name) return x.project_name;   // 后端已按 payload.project 查好项目名
+  var pid = apprProjectId(x);
+  if (!pid) return '-';
+  var p = null;
+  try {
+    if (typeof globalWonData !== 'undefined' && Array.isArray(globalWonData)) {
+      for (var i=0;i<globalWonData.length;i++){ if (String(globalWonData[i].id) === String(pid)){ p = globalWonData[i]; break; } }
+    }
+  } catch(e){}
+  if (!p) return 'PID ' + pid;
+  return [p.contract_no, p.customer, p.province].filter(Boolean).join(' · ') || ('PID ' + pid);
+}
+/* 知会人：后端存 notify_users（JSON 数组或逗号串），兼容 payload 内嵌。 */
+function apprNotify(x){
+  var raw = x && x.notify_users;
+  if (!raw) {
+    try {
+      var pl = (typeof x.payload === 'string') ? JSON.parse(x.payload || '{}') : (x.payload || {});
+      raw = pl && pl.notify_users;
+    } catch(e){}
+  }
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.filter(Boolean);
+  if (typeof raw === 'string') {
+    try { var a = JSON.parse(raw); if (Array.isArray(a)) return a.filter(Boolean); } catch(e){}
+    return raw.split(',').map(function(s){ return String(s).trim(); }).filter(Boolean);
+  }
+  return [];
+}
+function apprNotifyText(x){
+  return apprNotify(x).map(function(a){ return userNameById(a)||a; }).join(', ');
+}
+/* ★APPR-PROJ-20261205（用户 2026-12-05）：审批中心按项目授权过滤。
+   ① 流程参与者（发起人 / 审批人 / 知会人）永远可见——否则无法审批、无法催办；
+   ② 无项目归属的审批（如用户权限变更）不受项目权限约束；
+   ③ 其余按该项目 5.1 approval：可见(view) 才显示，隐藏(hide) 一律不显示。 */
+function apprCanSee(x){
+  var me = (authUser && authUser.username) || '';
+  if (!me) return true;
+  try {
+    if (String(x.requester) === String(me)) return true;
+    if (parseApprovers(x).some(function(a){ return String(a) === String(me); })) return true;
+    if (apprNotify(x).some(function(a){ return String(a) === String(me); })) return true;
+    var pid = apprProjectId(x);
+    if (!pid) return true;
+    var lv = (typeof permLvProj === 'function') ? permLvProj(pid, 'approval') : 'hide';
+    return lv === 'view' || lv === 'edit';
+  } catch(e){ return true; }
+}
+
 function apprSortValue(x, key){
+  if (key === 'project') return apprProjectName(x).toLowerCase();
   if (key === 'requester') return (userNameById(x.requester)||x.requester||'').toLowerCase();
   if (key === 'title') return apprTranslateTitle(x).toLowerCase();
   if (key === 'status') return (x.status||'');
@@ -49888,6 +49980,8 @@ function apprTranslateResultNote(x){
 function apprDisplayValue(x, key){
   var t = (function(){var _x=T();return _x?_x.empty||_x:{}})();
   if (key === 'requester') return userNameById(x.requester)||x.requester||'-';
+  if (key === 'project') return apprProjectName(x);
+  if (key === 'notify') return apprNotifyText(x);
   if (key === 'created_at') return x.created_at||'-';
   if (key === 'title') return apprTranslateTitle(x);
   if (key === 'resolved_at') return x.resolved_at||'-';
@@ -49982,6 +50076,13 @@ function renderApprovals(){
     var _selOn = APPR_SEL_MODE && !!APPR_SEL_IDS[String(x.id)];
     var approvers = parseApprovers(x);
     var avHtml = approvers.map(function(a){ return '<span class="appr-avatar"><span class="dot"></span>'+(userNameById(a)||a)+'</span>'; }).join('');
+    /* ★APPR-CC-20261205：项目名称 + 知会人（知会人含当前用户时高亮，便于其去催办） */
+    var _prjText = apprProjectName(x);
+    var _meName = (authUser && authUser.username) || '';
+    var notifyHtml = apprNotify(x).map(function(a){
+      var nm = userNameById(a)||a;
+      return '<span class="appr-avatar'+(String(a)===String(_meName)?' appr-notify-me':'')+'"><span class="dot"></span>'+escapeHtml(nm)+'</span>';
+    }).join('') || '<span style="color:#aaa">-</span>';
     var canResolve = x.status === 'pending';
     /* ★RC-BUYER-ONLY-20261115：第 1 级（采购经理核实）对 tom/cuong/james 只读——按钮不渲染 */
     var _isRcRow = (x.block_id==='PROD-RECEIPT' || x.block_id==='PROD-RECEIPT-F');
@@ -50016,7 +50117,9 @@ function renderApprovals(){
       '<td>'+escapeHtml(userNameById(x.requester)||x.requester||'-')+'</td>'+
       '<td>'+escapeHtml(x.created_at||'-')+'</td>'+
       '<td class="appr-cell-title">'+escapeHtml(apprTranslateTitle(x))+persistBadge+'</td>'+
+      '<td class="appr-cell-project" title="'+escapeHtml(_prjText)+'">'+escapeHtml(_prjText)+'</td>'+
       '<td><div class="appr-cell-avatars">'+avHtml+'</div></td>'+
+      '<td><div class="appr-cell-avatars">'+notifyHtml+'</div></td>'+
       '<td class="appr-cell-note">'+escapeHtml(apprTranslateResultNote(x))+'</td>'+
       '<td><span class="appr-badge '+statusBadgeClass(x.status)+'">'+statusText(x.status)+'</span></td>'+
       '<td>'+escapeHtml(x.resolved_at||'-')+'</td>'+
@@ -50850,7 +50953,8 @@ function renderDrawer(){
   fetch('/api/approval-requests?scope=' + scope + '&me=' + encodeURIComponent(me))
     .then(function(r){ return r.json(); })
     .then(function(d){
-      let pend = (d && d.ok) ? d.items : [];
+      /* ★APPR-PROJ-20261205：个人审批抽屉同样按项目授权过滤 */
+      let pend = (d && d.ok) ? d.items.filter(function(x){ return apprCanSee(x); }) : [];
       // "全部记录"对非待审项也展示状态标签
       if(pend.length===0){ body.innerHTML='<div class="req-empty">'+(t.user_approve_empty||'暂无审批记录')+'</div>'; refreshPendBadge(); return; }
       // 记录 id → 请求对象，供 resolveReq 快捷通过/驳回时回写收货单状态
@@ -50879,15 +50983,28 @@ function renderDrawer(){
             <button class="btn-reject" onclick="resolveReq(${r.id},'reject')">${t.user_approve_reject||'驳回'}</button>
           </div>` : `<div class="ra" style="color:#888;">${statusTxt}</div>`;
         const bnDisp = ((r.block_id==='PROD-RECEIPT'||r.block_id==='PROD-RECEIPT-F') && typeof pt==='function') ? pt('sec_receipt') : (r.block_name||r.block_id);
+        /* ★APPR-CC-20261205：知会人可催办审批人（本人收到全部审批，负责提醒他人完成） */
+        const isCC = apprNotify(r).some(function(a){ return String(a)===String(me); });
+        const remindHtml = (isCC && r.status==='pending')
+          ? `<div class="ra" style="margin-top:6px;"><button class="appr-mini" style="background:#e3f2fd;border-color:#90caf9;color:#1565c0" onclick="event.stopPropagation();apprRemind(${r.id})">${_permTr('appr_remind_btn','提醒审批人')}</button></div>` : '';
         return `<div class="req-item">
           <div class="rt">${bnDisp} <span style="font-weight:400;color:#999;font-size:11px;">(${r.block_id})</span> ${persistTxt}</div>
           <div class="rm">${t.user_approve_requester_label||'发起人'}：${rname}</div>
           <div class="ra">${t.user_approve_approver_label||'审批人'}：${anames.join("、")}${t.user_approve_approver_hint||'（任意一人通过/拒绝即可）'}</div>
+          ${remindHtml}
           ${showAct}
         </div>`;
       }).join("");
       refreshPendBadge();
     }).catch(function(){ body.innerHTML='<div class="req-empty">'+(t.user_approve_empty||'暂无审批记录')+'</div>'; });
+}
+/* ★APPR-CC-20261205：知会人催办 —— 把当前待审批人列出来提示，便于其线下/当面催办 */
+function apprRemind(reqId){
+  const x = (typeof APPROVAL_BY_ID!=='undefined' && APPROVAL_BY_ID[reqId])
+    || (window.PROFILE_REQ_BY_ID && PROFILE_REQ_BY_ID[reqId]) || {};
+  const names = parseApprovers(x).map(function(a){ return userNameById(a)||a; }).join('、');
+  if (typeof showToast === 'function')
+    showToast(_permTr('appr_remind_done','已提醒审批人') + (names ? '：' + names : ''));
 }
 function resolveReq(reqId,action){
   const t = (T().empty) || T();

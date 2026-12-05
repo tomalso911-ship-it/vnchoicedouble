@@ -1051,6 +1051,11 @@ def init_db():
         c.execute("ALTER TABLE approval_requests ADD COLUMN payload TEXT DEFAULT ''")
     except sqlite3.OperationalError:
         pass
+    # ★APPR-CC-20261205：知会人（公共模块 6.5 usr_notify=edit 的用户），JSON 数组
+    try:
+        c.execute("ALTER TABLE approval_requests ADD COLUMN notify_users TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
 
     # 种子审批数据：便于测试“审批”模块（生产模式下跳过，避免清空后复活）
     if DEMO_SEED:
@@ -7829,9 +7834,23 @@ def api_approval_create():
                 approvers.append(_a)
     except Exception:
         pass
+    # ★APPR-CC-20261205：知会人 = 公共模块 6.5「设置为知会人」开启(edit/allow)的活跃用户。
+    #   每一张审批都送达这些人；他们本人不参与审批，但能看到全部流程并提醒审批人完成。
+    notify_users = []
+    try:
+        for _u in conn.execute("SELECT username, perms FROM users WHERE status='active'").fetchall():
+            try:
+                _up = json.loads(_u["perms"] or "{}")
+            except Exception:
+                _up = {}
+            _lv = (_up.get("common") or {}).get("usr_notify") or _up.get("usr_notify") or ""
+            if str(_lv).strip().lower() in ("edit", "allow", "approve"):
+                notify_users.append(str(_u["username"]))
+    except Exception:
+        notify_users = []
     conn.execute("""INSERT INTO approval_requests
-        (title, requester, requester_name, block_id, block_name, action_name, approvers, status, created_at, content, persist, target_id, payload)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+        (title, requester, requester_name, block_id, block_name, action_name, approvers, status, created_at, content, persist, target_id, payload, notify_users)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
         title,
         requester,
         data.get("requester_name") or "",
@@ -7844,7 +7863,8 @@ def api_approval_create():
         content,
         persist,
         target_id,
-        data.get("payload") or ""
+        data.get("payload") or "",
+        json.dumps(notify_users, ensure_ascii=False)
     ))
     conn.commit(); conn.close()
     return jsonify({"ok": True})
@@ -7866,6 +7886,20 @@ def api_approval_list():
         except Exception:
             arr = []
         x["approvers"] = _norm_approver_list(arr, conn)
+        # ★APPR-CC-20261205：项目名称（payload.project → won_projects），前端不必依赖项目列表是否已加载
+        try:
+            _pl = json.loads(x.get("payload") or "{}")
+            _pid = _pl.get("project") or _pl.get("project_id")
+            if _pid:
+                _pr = conn.execute(
+                    "SELECT contract_no, customer, province FROM won_projects WHERE id=?", (int(_pid),)
+                ).fetchone()
+                if _pr:
+                    x["project_name"] = " · ".join(
+                        [str(_pr[k]) for k in ("contract_no", "customer", "province") if _pr[k]]
+                    )
+        except Exception:
+            pass
         items.append(x)
     conn.close()
     if scope == "mine":
@@ -9031,6 +9065,7 @@ SYS_COMMON_DEFAULTS = {
     "fin_vn": "view",           # 越南财务报表
     "fin_cn": "view",           # 中国财务报表
     "fin_rest": "view",         # 合并 + 越南看板 + 合并看板（三合一，只读）
+    "usr_notify": "hide",       # ★APPR-CC-20261205：公共模块 6.5 设为知会人（edit=所有审批送达）
     "lib_cost": "view",         # ★LIB-COST-20261104：资料库-成本核算（公用模块新增，财务管理之下）
     "eq_data": "hide",          # 总投资/中国投资/越南投资（三合一）★EQ-DATA-HIDE-20261106：默认隐藏
     "eq_holders": "hide",       # 股东结构
