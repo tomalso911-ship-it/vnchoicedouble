@@ -45053,7 +45053,9 @@ function viewAllowed(name){
   if (name === 'production' && !_anyProjModVisible(['prod_A','prod_B','prod_C','prod_D','prod_E','prod_F','prod_H'])) return false;
   if (name === 'install'    && !_anyProjModVisible(['inst_A','inst_B','inst_C'])) return false;
   if (name === 'worklog'    && !_anyProjModVisible(['wl_daily','wl_mywork'])) return false;
-  if (name === 'library'    && !_anyProjModVisible(['lib','contract'])) return false;
+  /* ★LIB-PERM2-20261205：4.1 独立项目资料 = 隐藏 → 整个「资料库/合同」入口与标签消失
+     （4.2 合同文档被强制同步为隐藏，所以只看 lib 一项即可） */
+  if (name === 'library'    && !_anyProjModVisible(['lib'])) return false;
   if (name === 'approvals' && !_anyProjApproval()) return false;
   if (name === 'equity'    && _myCommonLevel('eq_data','view')     === 'hide'
                            && _myCommonLevel('eq_holders','view')  === 'hide'
@@ -48990,9 +48992,14 @@ var PROJ_PERM_DEFS = [
       {k:'inst_B', n:'B 安装计划详细安排',       o:['hide','view','edit'], d:'view'},
       {k:'inst_C', n:'C 人工-天气-安装量',       o:['hide','view','edit'], d:'view'}
   ]},
+  /* ★LIB-PERM2-20261205（用户 2026-12-05 明确口径）：
+     4.1 独立项目资料 —— 只有【隐藏 / 可见】两项。隐藏 = 整个「资料库/合同」标签消失，
+           且强制 4.2 合同文档同步为隐藏（面板里联动、保存时也强制）。
+     4.2 合同文档 —— 【隐藏 / 只读 / 编辑】：隐藏=看不到合同文档文件夹；
+           只读=能进文件夹、能看到文件、但文件只有「阅览」（无打开/下载/删除）；编辑=全部授权。 */
   { mod:'perm_g_library', rows:[
-      {k:'lib',      n:'独立项目资料', o:['hide','view','edit'], d:'view'},
-      {k:'contract', n:'合同文档', o:['hide','view','edit'], d:'hide'}
+      {k:'lib',      n:'独立项目资料', o:['hide','view'], d:'view', lbl:{view:'可见'}},
+      {k:'contract', n:'合同文档',     o:['hide','view','edit'], d:'hide', lbl:{view:'只读'}}
   ]},
   { mod:'perm_g_approval', rows:[
       {k:'approval', n:'审批中心（编辑 = 可处理本项目相关审批）', o:['hide','view','edit'], d:'hide'}
@@ -49007,6 +49014,9 @@ function _projLevelOf(store, it){
   let v = store[it.k];
   const appr = (v && typeof v === 'object' && Array.isArray(v.approvers)) ? v.approvers : [];
   const d = permLvNorm4(v);
+  /* ★LIB-PERM2-20261205：lib 现在只有 隐藏/可见 两档（没有 edit 了）。
+     历史数据里存过 'edit' 的账号一律按「可见(view)」处理，绝不能因为不在白名单而被吞成 hide。 */
+  if (it.k === 'lib' && d === 'edit') return { decision: 'view', approvers: appr };
   if (d && it.o.indexOf(d) >= 0) return { decision: d, approvers: appr };
   // ★PROJ-HIDE-DEF-20261019（用户要求）：未单独设置 / 值非法 = 默认「隐藏」
   return { decision: 'hide', approvers: [] };
@@ -49028,7 +49038,8 @@ function _renderProjRows(scopeId, store, mode){
       const selVal = cur.decision;
       const opts = it.o.slice();
       const optHtml = opts.map(function(o){
-        const lbl = _permTr('perm_lv_' + o, _LV_FALLBACK[o] || o);
+        /* ★LIB-PERM2-20261205：lib/contract 用自定义文案（可见 / 只读），其余仍走全局标签 */
+        const lbl = (it.lbl && it.lbl[o]) ? it.lbl[o] : _permTr('perm_lv_' + o, _LV_FALLBACK[o] || o);
         const selected = (cur.decision === o);
         return `<option value="${o}"${selected?' selected':''}>${lbl}</option>`;
       }).join('');
@@ -49120,6 +49131,30 @@ function _syncProjSel(sel){
   var appr = document.querySelector('.p-appr[data-scope="' + scope + '"][data-key="' + k + '"]');
   if (appr) appr.style.display = (sel.value === 'approve') ? 'block' : 'none';
   sel.style.background = _permSelColor(sel.value);
+  /* ★LIB-PERM2-20261205（用户 2026-12-05）：4.1 独立项目资料 = 隐藏 →
+     4.2 合同文档【强制同步为隐藏】并锁死下拉；改回「可见」后恢复可选 隐藏/只读/编辑。 */
+  if (k === 'lib'){
+    try{
+      var grp = sel.closest ? sel.closest('.pperm-group') : null;
+      var cRow = grp ? grp.querySelector('.pperm-row[data-key="contract"]') : null;
+      var cSel = cRow ? cRow.querySelector('select.pperm-sel') : null;
+      if (cSel){
+        if (sel.value === 'hide'){
+          cSel.value = 'hide';
+          cSel.disabled = true;
+          cSel.setAttribute('data-lib-locked', '1');
+          cSel.title = '4.1 独立项目资料 = 隐藏 时，合同文档强制隐藏';
+          cSel.style.opacity = '.55';
+        } else {
+          cSel.removeAttribute('data-lib-locked');
+          cSel.disabled = !_faEdit();
+          cSel.title = '';
+          cSel.style.opacity = '';
+        }
+        cSel.style.background = _permSelColor(cSel.value);
+      }
+    }catch(e){}
+  }
 }
 
 var _PROJ_RENDER_TOKEN = 0;
@@ -49232,6 +49267,8 @@ function collectProjDefault(){
     const sel = row.querySelector('select.pperm-sel');
     if (k && sel) out[k] = sel.value;
   });
+  /* ★LIB-PERM2-20261205：模板同样强制联动（4.1 隐藏 → 4.2 隐藏） */
+  if (out['lib'] === 'hide') out['contract'] = 'hide';
   return out;
 }
 
@@ -49273,6 +49310,8 @@ function collectProjects(){
         obj[k] = sel.value;
       }
     });
+    /* ★LIB-PERM2-20261205：落盘前强制联动 —— 4.1 隐藏 → 4.2 必须隐藏（防止旧 DOM/脚本绕过联动） */
+    if (obj['lib'] === 'hide') obj['contract'] = 'hide';
     if (Object.keys(obj).length) out[pid] = obj;                  // 只存有覆盖的项目
   });
   return out;
@@ -66770,7 +66809,11 @@ function submitAuth() {
     if (k === 'lib_cost') return lib_costLv();
     if (!LIB_PROJECT_ID) return _libTriAdmin() ? 'edit' : 'hide';
     if (_libTriAdmin()) return 'edit';
-    return (typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, k) : 'hide';
+    var lv = (typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, k) : 'hide';
+    /* ★LIB-PERM2-20261205：4.1 独立项目资料只有 隐藏/可见 两档 ——
+       历史数据里存过 'edit' 的，一律降级为「可见(view)」（防止旧账号继续拥有上传/删除权）。 */
+    if (k === 'lib' && lv === 'edit') lv = 'view';
+    return lv;
   }
   function lib_scopeLv(){
     var k = lib_scopeKey();
@@ -66789,6 +66832,8 @@ function submitAuth() {
     var k = lib_fileKey(f);
     if (k === 'lib_cost') return lib_costLv() === 'edit';
     if (!LIB_PROJECT_ID) return false;
+    /* ★LIB-PERM2-20261205：lib 只有 隐藏/可见 —— 普通项目资料不再有编辑权（旧 'edit' 降级为只读） */
+    if (k === 'lib') return false;
     return (typeof permLvProj === 'function') ? permLvProj(LIB_PROJECT_ID, k) === 'edit' : false;
   }
   /* ★PERM-CONTRACT-FOLDER-20261123：合同文档「查看」只能预览，禁止下载（编辑才可下载） */
@@ -66819,7 +66864,8 @@ function submitAuth() {
   function lib_projectTabAllowed(){
     try{ if (_libTriAdmin()) return true; }catch(e){ return true; }
     try{
-      if (typeof window._anyProjModVisible === 'function') return window._anyProjModVisible(['lib','contract']);
+      /* ★LIB-PERM2-20261205：只看 4.1 lib —— 它=隐藏时整页签消失，contract 已被强制隐藏 */
+      if (typeof window._anyProjModVisible === 'function') return window._anyProjModVisible(['lib']);
     }catch(e){}
     return true;
   }
@@ -66875,7 +66921,8 @@ function submitAuth() {
     }catch(e){}
     try{
       if (typeof permLvProj === 'function'){
-        return permLvProj(pid, 'lib') !== 'hide' || permLvProj(pid, 'contract') !== 'hide';
+        /* ★LIB-PERM2-20261205：4.1 独立项目资料 = 隐藏 → 卡片不出现（contract 已被强制随 lib 隐藏） */
+        return permLvProj(pid, 'lib') !== 'hide';
       }
     }catch(e){}
     return true;
@@ -74851,15 +74898,24 @@ function submitAuth() {
     lib_closeCtx();
     var menu = document.createElement('div');
     menu.className = 'lib-ctx'; menu.id = 'lib-ctx';
-    var items = '<div class="cx-item" onclick="lib_closeCtx();lib_view(' + id + ')">📖 ' + lt('lib_view') + '</div>' +
-      '<div class="cx-item" onclick="lib_closeCtx();lib_open(' + id + ')">📂 ' + lt('lib_open') + '</div>';
-    /* ★PERM-CONTRACT-FOLDER-20261123：合同文档 view 只能预览，右键不显示下载 */
-    if (lib_canDownload(lib_fileById(id))) {
-      items += '<div class="cx-item" onclick="lib_closeCtx();lib_download(' + id + ')">⬇ ' + lt('lib_download') + '</div>';
-    }
-    // ★LIB-SALES-CONTRACT-20261019：删除按文件所属项判权（合同文档 view 只能看/下载）
+    // ★LIB-SALES-CONTRACT-20261019：删除按文件所属项判权（合同文档 view 只能看）
     var _fctx = lib_fileById(id);
     var _ceCtx = lib_fileCanEdit(_fctx);
+    /* ★LIB-PERM2-20261205（用户 2026-12-05）：4.2 合同文档 = 只读 时，
+       合同文件的右键菜单【只有「阅览」】——不显示 打开 / 下载 / 重命名 / 删除；
+       编辑权限才全部出现。 */
+    var _ctxContractRO = false;
+    try{
+      _ctxContractRO = (typeof lib_isContractFile === 'function') && lib_isContractFile(_fctx)
+                       && !_ceCtx && !_libTriAdmin();
+    }catch(e){}
+    var items = '<div class="cx-item" onclick="lib_closeCtx();lib_view(' + id + ')">📖 ' + lt('lib_view') + '</div>';
+    if (!_ctxContractRO){
+      items += '<div class="cx-item" onclick="lib_closeCtx();lib_open(' + id + ')">📂 ' + lt('lib_open') + '</div>';
+      if (lib_canDownload(_fctx)) {
+        items += '<div class="cx-item" onclick="lib_closeCtx();lib_download(' + id + ')">⬇ ' + lt('lib_download') + '</div>';
+      }
+    }
     if(LIB_SEL.length > 1){
       if(lib_canEdit()){
         items += '<div class="cx-sep"></div>' +
