@@ -44518,6 +44518,57 @@ function _roMark(el, on){
     }
   }catch(e){}
 }
+/* ★PERM-RO-IFRAME-20261205（用户 2026-12-05 截图：「分区汇总」里安装小组/安装日期黄底输入框
+   在权限=查看 时仍可编辑）：安装甘特是 srcdoc 动态文档，注入样式会被文档重载冲掉。
+   这里做成幂等 + load 自愈，并且补上键盘焦点拦截（纯 CSS pointer-events 挡不住 Tab 聚焦）。 */
+function _roIframeApply(ifr){
+  if (!ifr) return;
+  if (!ifr.__roHook){
+    ifr.__roHook = 1;
+    try{
+      ifr.addEventListener('load', function(){
+        try{ if (ifr.__roWant) _roIframeApply(ifr); }catch(e){}
+      });
+    }catch(e){}
+  }
+  ifr.__roWant = 1;
+  var ok = false;
+  try{
+    var doc = ifr.contentDocument;
+    if (doc && doc.body){
+      if (!doc.getElementById('__ro_css')){
+        var st = doc.createElement('style');
+        st.id = '__ro_css';
+        st.textContent = 'input,select,textarea,[contenteditable="true"]{pointer-events:none!important;opacity:.55!important}'
+          + 'button,[role="button"],a[onclick]{pointer-events:none!important;opacity:.45!important;filter:grayscale(1)}';
+        (doc.head || doc.documentElement).appendChild(st);
+      }
+      if (!doc.__roFocusGuard){
+        doc.__roFocusGuard = function(ev){
+          var t = ev.target;
+          if (!t || !t.tagName) return;
+          var tg = String(t.tagName).toUpperCase();
+          if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA' || t.isContentEditable){
+            try{ t.blur(); }catch(e){}
+            try{ ev.preventDefault(); ev.stopPropagation(); }catch(e){}
+          }
+        };
+        doc.addEventListener('focus', doc.__roFocusGuard, true);
+        doc.__roMouseGuard = function(ev){
+          var t = ev.target;
+          if (t && t.tagName && /^(INPUT|SELECT|TEXTAREA)$/.test(String(t.tagName).toUpperCase())){
+            try{ ev.preventDefault(); }catch(e){}
+          }
+        };
+        doc.addEventListener('mousedown', doc.__roMouseGuard, true);
+      }
+      ok = true;
+    }
+  }catch(e){}
+  if (!ok) ifr.style.pointerEvents = 'none';
+  else ifr.style.pointerEvents = '';
+  ifr.setAttribute('data-ro-iframe', ok ? '2' : '1');
+}
 function _applyRO(container, mode){
   if (!container) return;
   try{
@@ -44554,29 +44605,16 @@ function _applyRO(container, mode){
         sc.__roScrollSet = 1;
       }
     }
-    /* ②-c iframe（安装甘特等）：★PERM-RO-SCROLL-20261204 —— 用户要求「查看」也要能上下左右
-       滚动、能预览。旧实现整块 pointer-events:none，连滚动/缩放都点不动。
-       改为钻进同源文档只禁表单控件与编辑按钮，滚动/平移/缩放保持可用；
-       跨域取不到文档时才退回整块禁用。 */
+    /* ②-c iframe（安装甘特「分区汇总 / 小组负载」等）：★PERM-RO-IFRAME-20261205
+       —— 用户截图：权限=查看时，「安装小组」「安装日期」这些黄底输入框仍然可以编辑。
+       根因：旧实现用 data-ro-iframe 做「只做一次」判断，而甘特是 srcdoc 动态文档，
+       _applyRO 第一次跑时 iframe 还是 about:blank（或随后被 srcdoc 覆盖），注入的样式当场作废，
+       属性却已写死 → 之后永远不再注入，输入框一直是可编辑的。
+       现在：每次 _applyRO 都（重新）注入，并给 iframe 挂 load 钩子，文档一换就补一次；
+       同时加「焦点捕获拦截」，连 Tab 键聚焦都进不去（纯 CSS pointer-events 挡不住键盘）。 */
     var ifr = container.querySelectorAll('iframe');
     for (var f2=0; f2<ifr.length; f2++){
-      var _if = ifr[f2];
-      if (_if.getAttribute('data-ro-iframe')) continue;
-      var _roDocOk = false;
-      try{
-        var _rd = _if.contentDocument;
-        if (_rd && _rd.body){
-          if (!_rd.getElementById('__ro_css')){
-            var _rs = _rd.createElement('style');
-            _rs.id = '__ro_css';
-            _rs.textContent = 'input,select,textarea,button,[contenteditable="true"]{pointer-events:none!important;opacity:.5!important}';
-            (_rd.head || _rd.documentElement).appendChild(_rs);
-          }
-          _roDocOk = true;
-        }
-      }catch(e){}
-      if (!_roDocOk) _if.style.pointerEvents = 'none';
-      _if.setAttribute('data-ro-iframe', _roDocOk ? '2' : '1');
+      _roIframeApply(ifr[f2]);
     }
     /* ③ 只读时把「可点击的行/卡片」也挡掉（onclick 挂在 td/div 上的那种）；
        预览类单元格（点开报告/附件/图片）保持可点。 */
@@ -44599,14 +44637,26 @@ function _clearRO(container){
     var _ifr = container.querySelectorAll('iframe[data-ro-iframe]');
     for (var _fi=0;_fi<_ifr.length;_fi++){
       var _cf = _ifr[_fi];
-      /* ★PERM-RO-SCROLL-20261204：恢复同源 iframe 里注入的只读样式 */
+      /* ★PERM-RO-IFRAME-20261205：彻底撤销 iframe 里的只读注入
+         （样式 + 焦点/鼠标拦截都要摘掉，否则切回「编辑」后输入框仍然点不进去） */
       try{
         if (_cf.getAttribute('data-ro-iframe') === '2'){
           var _cd = _cf.contentDocument;
-          var _cst = _cd && _cd.getElementById('__ro_css');
-          if (_cst && _cst.parentNode) _cst.parentNode.removeChild(_cst);
+          if (_cd){
+            var _cst = _cd.getElementById('__ro_css');
+            if (_cst && _cst.parentNode) _cst.parentNode.removeChild(_cst);
+            if (_cd.__roFocusGuard){
+              try{ _cd.removeEventListener('focus', _cd.__roFocusGuard, true); }catch(e){}
+              _cd.__roFocusGuard = null;
+            }
+            if (_cd.__roMouseGuard){
+              try{ _cd.removeEventListener('mousedown', _cd.__roMouseGuard, true); }catch(e){}
+              _cd.__roMouseGuard = null;
+            }
+          }
         }
       }catch(e){}
+      _cf.__roWant = 0;
       _cf.style.pointerEvents=''; _cf.removeAttribute('data-ro-iframe');
     }
     /* 恢复滚动容器标记 */
