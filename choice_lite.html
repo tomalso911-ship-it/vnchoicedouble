@@ -42545,6 +42545,17 @@ function wonDetailLinkCell(p, field, labelKey) {
     perm_p_lib:            { zh: '独立项目资料', en: 'Project documents', vi: 'Tài liệu dự án' },
     perm_p_contract:       { zh: '合同文档', en: 'Contract documents', vi: 'Tài liệu hợp đồng' },
     perm_p_whole:          { zh: '整个项目', en: 'Whole project', vi: 'Toàn dự án' },
+    // ★PROJ-TPL-20261206（用户要求）：按项目授权标题行两个新列 —— 设置为模板 / 跟随哪个模板
+    perm_tpl_all:          { zh: '该项目全部设置',     en: 'All settings of this project',  vi: 'Toàn bộ cài đặt dự án này' },
+    perm_tpl_set:          { zh: '设置为模板？',       en: 'Set as template?',              vi: 'Đặt làm mẫu?' },
+    perm_tpl_yes:          { zh: '是',                en: 'Yes',                           vi: 'Có' },
+    perm_tpl_no:           { zh: '否',                en: 'No',                            vi: 'Không' },
+    perm_tpl_follow:       { zh: '跟随哪个模板？',     en: 'Follow which template?',        vi: 'Theo mẫu nào?' },
+    perm_tpl_follow_none:  { zh: '不跟随模板',         en: 'Do not follow a template',      vi: 'Không theo mẫu' },
+    perm_tpl_follow_gone:  { zh: '（模板已取消）',     en: '(template removed)',            vi: '(mẫu đã bỏ)' },
+    perm_tpl_none_opt:     { zh: '（暂无模板）',       en: '(no template yet)',             vi: '(chưa có mẫu)' },
+    perm_tpl_locked:       { zh: '暂无模板：先在上方任一项目把「设置为模板？」选为「是」', en: 'No template yet: set "Set as template?" to Yes on any project first', vi: 'Chưa có mẫu: chọn "Đặt làm mẫu?" = Có ở một dự án trước' },
+    perm_tpl_copy_done:    { zh: '已把模板「{0}」的全部设置 100% 复制到本项目', en: 'All settings of template "{0}" copied to this project', vi: 'Đã sao chép toàn bộ cài đặt của mẫu "{0}" sang dự án này' },
     // 用户与授权（USR-*，沿用旧决策值 hide/company/allow）
     perm_g_usr:            { zh: '用户与授权', en: 'Users & Authorization', vi: 'Người dùng & phân quyền' },
     perm_c_usr_l1:         { zh: '用户列表', en: 'User list', vi: 'Danh sách người dùng' },
@@ -44446,28 +44457,29 @@ function permLvProj(pid, key){
   // ★PROJ-HIDE-DEF-20261019（用户要求）：模板也没有 → 未单独授权的项目模块一律「隐藏」
   return 'hide';
 }
-// ★PERM-V2-WHOLE-20261019（用户要求）：「整个项目：隐藏/查看」（按项目授权第一项，默认隐藏）。
-//   隐藏 → 该用户在签约列表 / 工作日志 / 生产 / 安装 里完全看不到这个项目（卡片与行都不过滤不出来）；
-//   查看 → 能进项目，内部各模块再按各自授权（未授权=隐藏）工作。
-//   ★PERM-CONTRACT-20261110：取消超户恒可见，一律按 whole 实际级别。
+// ★PERM-WHOLE-REMOVED-20261206（用户要求）：「整个项目：隐藏/显示」这一项已【取消】，
+//   连同它背后的 whole 判定逻辑一起移除。项目是否可见 → 只看项目内各模块的授权：
+//     · 本项目有显式设置 → 任一模块 = 查看/编辑/发起审批 ⇒ 可见；全部隐藏 ⇒ 不可见；
+//     · 本项目没有任何显式设置 ⇒ 按全局模板 proj_default 兜底（任一模块非隐藏即可见）。
+//   仍然保留函数名（调用点很多），但内部不再读取 'whole' 键。
 function _projWholeVisible(pid){
   try{
     if (typeof permLvProj !== 'function') return true;
-    var _lvW = permLvProj(pid, 'whole');
-    if (_lvW !== 'hide') return true;
-    // ★PERM-EDIT-GRANT-20261110（用户要求：授权设为「编辑（可修改）」必须真正进得去）：
-    //   「整个项目」默认就是 hide（PROJ-HIDE-DEF）。管理员只在项目内把某个模块（如
-    //   A 工厂概况 / C 人员 / 生产计划…）设成「查看 / 编辑」，却忘了单独把「整个项目」
-    //   改成「显示」→ 旧逻辑直接判定该项目不可见，用户连进都进不去，表现为
-    //   「选了编辑仍提示无权进入」。这里补一条：整体是 hide 但项目下【任一模块】
-    //   被显式授予 view / edit / approve → 视为可进入（内部各模块仍按各自级别工作）。
-    //   仅当整项目所有模块都隐藏/未配置时，项目才真正不可见。
     var _p = _myPermsObj();
     var _ov = (_p.projects || {})[String(pid)] || {};
+    var _has = false;
     for (var _k in _ov){
-      if (_k === 'whole') continue;
+      if (_k === 'whole' || _k.charAt(0) === '_') continue;   // 控制位（__tpl/__follow）与旧 whole 一律跳过
+      _has = true;
       var _l = permLvNorm4(_ov[_k]);
       if (_l === 'view' || _l === 'edit' || _l === 'approve') return true;
+    }
+    if (_has) return false;   // 本项目已显式设置、全部隐藏 → 不可见
+    var _tpl = _p.proj_default || {};
+    for (var _k2 in _tpl){
+      if (_k2 === 'whole' || _k2.charAt(0) === '_') continue;
+      var _l2 = permLvNorm4(_tpl[_k2]);
+      if (_l2 === 'view' || _l2 === 'edit' || _l2 === 'approve') return true;
     }
     return false;
   }catch(e){ return true; }
@@ -48566,7 +48578,8 @@ function _fullCommonStore(){
   return out;
 }
 function _fullProjStore(){
-  const out = { whole:'view' };
+  /* ★PERM-WHOLE-REMOVED-20261206：不再有 whole 这一项 */
+  const out = {};
   try { PROJ_PERM_DEFS.forEach(function(g){ g.rows.forEach(function(r){
     out[r.k] = (r.k === 'prod_D_receipt') ? {decision:'approve', approvers:['tom']} : r.o[r.o.length-1];
   }); }); } catch(e){}
@@ -49211,6 +49224,134 @@ function _syncProjSel(sel){
   }
 }
 
+/* =====================================================================
+ * ★PROJ-TPL-20261206（用户要求）：按项目授权标题行改成两列
+ *   ① 该项目全部设置 · 设置为模板？（是 / 否）→ projects[pid].__tpl
+ *   ② 跟随哪个模板？→ 下拉列出所有「设置为模板 = 是」的项目（不含自己）；
+ *      一个模板都没有时 = 锁死（disabled，点不开）；
+ *      选中某个模板后，把该模板项目的全部权限设置 100% 复制到本项目
+ *      （projects[pid] 每个模块键都写成模板的值，并记 __follow）。
+ *   __tpl / __follow 存在 projects[pid] 里 —— 后端 _split_perms() 原样透传，不会丢。
+ * ===================================================================== */
+var _PROJ_TPL_FLAG = {};   // pid -> true（该项目被设为模板）
+var _PROJ_FOLLOW   = {};   // pid -> 跟随的模板 pid
+var _PROJ_TITLES   = {};   // pid -> 标题（合同号 · 客户 · 省份）
+
+function _permEsc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c];
+  });
+}
+function _projTitle(pid){
+  var t = _PROJ_TITLES[String(pid)];
+  return _permEsc(t || ('PID ' + pid));
+}
+/* 生成「跟随哪个模板？」下拉的 HTML（含锁死态） */
+function _projFollowSel(pid){
+  pid = String(pid);
+  var cur = _PROJ_FOLLOW[pid] || '';
+  var opts = '', n = 0;
+  Object.keys(_PROJ_TPL_FLAG).forEach(function(tp){
+    if (!_PROJ_TPL_FLAG[tp]) return;
+    if (tp === pid) return;                       // 不能跟随自己
+    n++;
+    opts += '<option value="' + tp + '"' + (tp === cur ? ' selected' : '') + '>' + _projTitle(tp) + '</option>';
+  });
+  if (cur && !(_PROJ_TPL_FLAG[cur] && cur !== pid)){
+    opts = '<option value="' + _permEsc(cur) + '" selected>' + _projTitle(cur) + ' '
+      + _permTr('perm_tpl_follow_gone', '（模板已取消）') + '</option>' + opts;
+    n++;
+  }
+  var locked = (n === 0);
+  opts = locked
+    ? '<option value="">' + _permTr('perm_tpl_none_opt', '（暂无模板）') + '</option>'
+    : '<option value="">' + _permTr('perm_tpl_follow_none', '不跟随模板') + '</option>' + opts;
+  var dis = (locked || _faEdit()) ? ' disabled' : '';
+  var st  = locked ? 'opacity:.55;cursor:not-allowed;' : '';
+  var tt  = locked ? _permTr('perm_tpl_locked', '暂无模板：先在上方任一项目把「设置为模板？」选为「是」') : '';
+  var html = '<select class="pperm-followsel" data-pid="' + pid + '" data-cur="' + _permEsc(cur) + '"'
+    + ' style="padding:2px 4px;min-width:150px;max-width:240px;' + st + '"' + dis
+    + (tt ? ' title="' + _permEsc(tt) + '"' : '') + '>' + opts + '</select>';
+  return { html: html, locked: locked };
+}
+/* 模板标记变化后，原地刷新所有「跟随哪个模板？」下拉（不重建表格，避免丢掉未保存的改动） */
+function _refreshFollowSels(){
+  var sels = document.querySelectorAll('#projList select.pperm-followsel');
+  Array.prototype.forEach.call(sels, function(sel){
+    var pid = String(sel.getAttribute('data-pid'));
+    var r = _projFollowSel(pid);
+    var tmp = document.createElement('div');
+    tmp.innerHTML = r.html;
+    var fresh = tmp.firstChild;
+    if (!fresh) return;
+    sel.innerHTML = fresh.innerHTML;
+    sel.disabled = fresh.disabled;
+    sel.title = fresh.title || '';
+    sel.style.opacity = fresh.style.opacity;
+    sel.style.cursor = fresh.style.cursor;
+    sel.setAttribute('data-cur', sel.value || '');
+    var pr = _PROJ_PRIOR[pid];
+    if (sel.value){
+      _PROJ_FOLLOW[pid] = String(sel.value);
+      if (pr) pr.__follow = String(sel.value);
+    } else {
+      delete _PROJ_FOLLOW[pid];
+      if (pr) delete pr.__follow;
+    }
+  });
+}
+/* 取某项目【当前】的全部权限（已展开则读 DOM 实时值，折叠则用内存原值） */
+function _projStoreOf(pid){
+  pid = String(pid);
+  var prior = _PROJ_PRIOR[pid] || {};
+  var obj = {};
+  Object.keys(prior).forEach(function(k){ obj[k] = prior[k]; });
+  var d = document.querySelector('#projList .pproj[data-pid="' + pid + '"]');
+  var body = d ? d.querySelector('.pproj-body') : null;
+  if (body && body.getAttribute('data-filled')){
+    body.querySelectorAll('.pperm-row').forEach(function(row){
+      var k = row.getAttribute('data-key');
+      var sel = row.querySelector('select.pperm-sel');
+      if (!k || !sel) return;
+      if (k === 'prod_D_receipt' && sel.value === 'approve'){
+        var ap = body.querySelector('.p-appr[data-scope="' + pid + '"][data-key="prod_D_receipt"]');
+        obj[k] = { decision:'approve', approvers: ap
+          ? Array.prototype.map.call(ap.querySelectorAll('input[type=checkbox]:checked'),
+              function(c){ return String(c.dataset.username || ''); }).filter(Boolean)
+          : [] };
+      } else {
+        obj[k] = sel.value;
+      }
+    });
+  }
+  return obj;
+}
+/* 把模板项目的全部设置 100% 复制到本项目（内存 + 已展开的 DOM 一起刷新） */
+function _applyProjTemplate(pid, tplPid){
+  pid = String(pid); tplPid = String(tplPid);
+  if (pid === tplPid) return false;
+  var src = _projStoreOf(tplPid);
+  var out = {};
+  Object.keys(src || {}).forEach(function(k){
+    if (k === 'whole' || k.charAt(0) === '_') return;      // 控制位 / 旧 whole 不复制
+    var v = src[k];
+    out[k] = (v && typeof v === 'object') ? JSON.parse(JSON.stringify(v)) : v;
+  });
+  if (_PROJ_TPL_FLAG[pid]) out.__tpl = 1;                  // 目标自己是不是模板，保持原样
+  out.__follow = tplPid;
+  if (out['lib'] === 'hide') out['contract'] = 'hide';     // 与面板/保存时的强制联动一致
+  _PROJ_PRIOR[pid] = out;
+  _PROJ_HTML[pid] = _renderProjRows(pid, out, 'proj');
+  var d = document.querySelector('#projList .pproj[data-pid="' + pid + '"]');
+  var body = d ? d.querySelector('.pproj-body') : null;
+  if (body){
+    body.innerHTML = _PROJ_HTML[pid];
+    body.setAttribute('data-filled', '1');
+    body.querySelectorAll('select.pperm-sel').forEach(function(s){ _syncProjSel(s); });
+  }
+  return true;
+}
+
 var _PROJ_RENDER_TOKEN = 0;
 async function buildProjPerm(uid){
   const wrap = document.getElementById('projPerm');
@@ -49234,26 +49375,46 @@ async function buildProjPerm(uid){
   const list = await _ensureProjList();
   if (_myToken !== _PROJ_RENDER_TOKEN) return;   // 已有更新的渲染，放弃本次
 
+  /* ★PROJ-TPL-20261206：先算出所有项目的 store / 模板标记 / 跟随关系，再渲染标题行，
+     这样「跟随哪个模板？」的下拉在首屏就能拿到完整的模板列表。 */
+  _PROJ_TPL_FLAG = {};
+  _PROJ_FOLLOW = {};
+  _PROJ_TITLES = {};
+  const _storeById = {};
+  list.forEach(function(p){
+    const pid0 = String(p.id);
+    // ★PERM-TPL-ALL-20261110：全局模板打底、单项目显式值覆盖（面板值与服务端口径一致）
+    const store0 = _faEdit() ? _fullProjStore() : Object.assign({}, st.tpl || {}, st.prj[pid0] || {});
+    _storeById[pid0] = store0;
+    _PROJ_TITLES[pid0] = [p.contract_no, p.customer, p.province].filter(Boolean).join(' · ') || ('PID ' + p.id);
+    if (store0 && store0.__tpl) _PROJ_TPL_FLAG[pid0] = true;
+    if (store0 && store0.__follow) _PROJ_FOLLOW[pid0] = String(store0.__follow);
+  });
+
   const projHtml = list.map(function(p, _pi){
-    // ★PERM-TPL-ALL-20261110：全局模板打底、单项目显式值覆盖（q10：面板值与服务端口径一致）。
-    //   新用户 st.prj 为空 → 每个项目都显示模板值，不再一片「隐藏」。
-    const store = _faEdit() ? _fullProjStore() : Object.assign({}, st.tpl || {}, st.prj[String(p.id)] || {});
+    const pid = String(p.id);
+    const store = _storeById[pid] || {};
     // ★BTN-LAG2：明细行只生成 HTML 字符串，展开时才插入 DOM（首屏不再建 221 个 select）
-    _PROJ_HTML[String(p.id)] = _renderProjRows(String(p.id), store, 'proj');
-    _PROJ_PRIOR[String(p.id)] = store;
-    const title = [p.contract_no, p.customer, p.province].filter(Boolean).join(' · ') || ('PID ' + p.id);
-    // ★PERM-V2-WHOLE-20261019：标题行「整个项目：隐藏/查看」（默认隐藏）
-    const wholeCur = _projLevelOf(store, { k:'whole', o:['hide','view'] }).decision;
+    _PROJ_HTML[pid] = _renderProjRows(pid, store, 'proj');
+    _PROJ_PRIOR[pid] = store;
+    const title = _PROJ_TITLES[pid];
+    const isTpl = !!_PROJ_TPL_FLAG[pid];
+    const _fl = _projFollowSel(pid);
+    // ★PROJ-TPL-20261206：标题行 = 项目标题 + 「该项目全部设置 · 设置为模板？」+「跟随哪个模板？」
     // ★PERM-ZEBRA-20261019：隔行浅灰（第 2/4/6… 行）
     return `<details class="pproj${(_pi % 2) ? ' pproj-alt' : ''}" data-pid="${p.id}" style="border:1px solid #eee;border-radius:4px;margin-bottom:6px;">
-      <summary style="cursor:pointer;padding:6px 8px;font-size:12.5px;display:flex;align-items:center;gap:8px;">
-        <span style="flex:1;min-width:0;">${title}</span>
-        <span class="pperm-row" data-scope="${p.id}" data-key="whole" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:6px;font-size:12px;color:#555;flex:none;">
-          ${_permTr('perm_p_whole','整个项目')}
-          <select class="pperm-sel" style="min-width:100px;padding:2px 4px;background:${_permSelColor(wholeCur)};"${_faEdit()?' disabled':''}>
-            <option value="hide"${wholeCur==='hide'?' selected':''}>${_permTr('perm_lv_hide','隐藏')}</option>
-            <option value="view"${wholeCur==='view'?' selected':''}>${_permTr('perm_lv_show','显示')}</option>
+      <summary style="cursor:pointer;padding:6px 8px;font-size:12.5px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span style="flex:1 1 200px;min-width:0;">${_permEsc(title)}</span>
+        <span class="pperm-tplcell" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#555;flex:none;">
+          <span style="color:#888;">${_permTr('perm_tpl_all','该项目全部设置')} · ${_permTr('perm_tpl_set','设置为模板？')}</span>
+          <select class="pperm-tplsel" data-pid="${p.id}" style="padding:2px 4px;background:${isTpl ? '#c8e6c9' : ''};"${_faEdit()?' disabled':''}>
+            <option value="yes"${isTpl?' selected':''}>${_permTr('perm_tpl_yes','是')}</option>
+            <option value="no"${isTpl?'':' selected'}>${_permTr('perm_tpl_no','否')}</option>
           </select>
+        </span>
+        <span class="pperm-followcell" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#555;flex:none;">
+          <span style="color:#888;">${_permTr('perm_tpl_follow','跟随哪个模板？')}</span>
+          ${_fl.html}
         </span>
       </summary>
       <div class="pproj-body" style="padding:4px 10px 8px;"></div>
@@ -49286,9 +49447,42 @@ async function buildProjPerm(uid){
     });
   }
   // ★BTN-LAG2-20261107：明细行是展开时才插入的，联动必须改成事件委托
+  // ★PROJ-TPL-20261206：标题行两列（设置为模板 / 跟随哪个模板）也走同一委托
   wrap.addEventListener('change', function(e){
     var sel = e.target;
-    if (sel && sel.matches && sel.matches('select.pperm-sel')) _syncProjSel(sel);
+    if (!sel || !sel.matches) return;
+    if (sel.matches('select.pperm-sel')){ _syncProjSel(sel); return; }
+    if (sel.matches('select.pperm-tplsel')){
+      var pid1 = String(sel.getAttribute('data-pid'));
+      var yes = (sel.value === 'yes');
+      if (yes) _PROJ_TPL_FLAG[pid1] = true; else delete _PROJ_TPL_FLAG[pid1];
+      sel.style.background = yes ? '#c8e6c9' : '';
+      var pr1 = _PROJ_PRIOR[pid1];
+      if (pr1){ if (yes) pr1.__tpl = 1; else delete pr1.__tpl; }
+      _refreshFollowSels();     // 模板列表变化 → 所有「跟随哪个模板？」原地刷新（含锁死态）
+      return;
+    }
+    if (sel.matches('select.pperm-followsel')){
+      var pid2 = String(sel.getAttribute('data-pid'));
+      var tplPid = sel.value ? String(sel.value) : '';
+      sel.setAttribute('data-cur', tplPid);
+      if (tplPid){
+        _PROJ_FOLLOW[pid2] = tplPid;
+        if (_applyProjTemplate(pid2, tplPid)){
+          try{
+            if (typeof showToast === 'function'){
+              var _msg = _permTr('perm_tpl_copy_done', '已把模板「{0}」的全部设置 100% 复制到本项目');
+              showToast(_msg.replace('{0}', _PROJ_TITLES[tplPid] || tplPid));
+            }
+          }catch(_e){}
+        }
+      } else {
+        delete _PROJ_FOLLOW[pid2];
+        var pr2 = _PROJ_PRIOR[pid2];
+        if (pr2) delete pr2.__follow;
+      }
+      return;
+    }
   });
   wrap.querySelectorAll('select.pperm-sel').forEach(_syncProjSel);
   // toggle 不冒泡：逐个绑定，仅在展开时把该项目明细插入 DOM
@@ -49342,22 +49536,29 @@ function collectProjects(){
     if (prior && typeof prior === 'object'){
       Object.keys(prior).forEach(function(k){ obj[k] = prior[k]; });
     }
+    /* ★PERM-WHOLE-REMOVED-20261206：whole 这一项已取消 —— 旧数据里存过的 whole 键在下次保存时清掉，
+       避免它继续影响任何判定。 */
+    delete obj['whole'];
+    /* ★PROJ-TPL-20261206：标题行两列（是否模板 / 跟随哪个模板）必须先落地，
+       它们跟「明细是否展开」无关，折叠状态下也要能改、能存。 */
+    const tsel = pEl.querySelector('summary select.pperm-tplsel');
+    if (tsel && tsel.value === 'yes') obj.__tpl = 1; else delete obj.__tpl;
+    const fsel = pEl.querySelector('summary select.pperm-followsel');
+    if (fsel && fsel.value) obj.__follow = String(fsel.value); else delete obj.__follow;
     const bodyEl = pEl.querySelector('.pproj-body');
     const expanded = !!(bodyEl && bodyEl.getAttribute('data-filled'));
     if (!expanded){
-      // 明细未展开：只有标题行的「整个项目」可能被改过，其它模块一律沿用原值
-      const wsel = pEl.querySelector('summary .pperm-row[data-key="whole"] select.pperm-sel');
-      if (wsel) obj['whole'] = wsel.value;
+      // 明细未展开：模块授权一律沿用内存原值（绝不因为没展开就清空）
       if (Object.keys(obj).length) out[pid] = obj;
       return;
     }
-    pEl.querySelectorAll('.pperm-row').forEach(function(row){
+    bodyEl.querySelectorAll('.pperm-row').forEach(function(row){
       const k = row.getAttribute('data-key');
       const sel = row.querySelector('select.pperm-sel');
       if (!k || !sel) return;
       // ★PROJ-HIDE-DEF-20261019：「跟随模板」选项已删除，每行都显式写入（未改动的行 = 隐藏）
       if (k === 'prod_D_receipt' && sel.value === 'approve'){
-        const ap = pEl.querySelector('.p-appr[data-scope="' + pid + '"][data-key="prod_D_receipt"]');
+        const ap = bodyEl.querySelector('.p-appr[data-scope="' + pid + '"][data-key="prod_D_receipt"]');
         const apprs = ap ? Array.from(ap.querySelectorAll('input[type=checkbox]:checked')).map(c => String(c.dataset.username || '')).filter(Boolean) : [];
         obj[k] = { decision: 'approve', approvers: apprs };
       } else {
