@@ -7877,6 +7877,21 @@ def api_approval_list():
     me = (request.args.get("me") or "").strip()
     conn = get_db()
     rows = conn.execute("SELECT * FROM approval_requests ORDER BY id DESC").fetchall()
+    # ★APPR-CC-FALLBACK-20261206：知会人是「当前设置」语义 —— 历史审批在创建时还没设知会人，
+    #   notify_users 为空会导致审批表「知会人」列永远是 '-'（用户实测反馈）。
+    #   这里为空的单统一用「当前知会人」填充返回（只读，不写库；新审批仍用创建时快照）。
+    _cur_notify = []
+    try:
+        for _u in conn.execute("SELECT username, perms FROM users WHERE status='active'").fetchall():
+            try:
+                _up = json.loads(_u["perms"] or "{}")
+            except Exception:
+                _up = {}
+            _lv = (_up.get("common") or {}).get("usr_notify") or _up.get("usr_notify") or ""
+            if str(_lv).strip().lower() in ("edit", "allow", "approve"):
+                _cur_notify.append(str(_u["username"]))
+    except Exception:
+        _cur_notify = []
     items = []
     for r in rows:
         x = row_to_dict(r)
@@ -7900,6 +7915,9 @@ def api_approval_list():
                     )
         except Exception:
             pass
+        # ★APPR-CC-FALLBACK-20261206：历史审批无 notify_users → 用当前知会人兜底展示
+        if not (x.get("notify_users") or "").strip() and _cur_notify:
+            x["notify_users"] = json.dumps(_cur_notify, ensure_ascii=False)
         items.append(x)
     conn.close()
     if scope == "mine":
