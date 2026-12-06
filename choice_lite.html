@@ -42546,7 +42546,7 @@ function wonDetailLinkCell(p, field, labelKey) {
     perm_p_contract:       { zh: '合同文档', en: 'Contract documents', vi: 'Tài liệu hợp đồng' },
     perm_p_whole:          { zh: '整个项目', en: 'Whole project', vi: 'Toàn dự án' },
     // ★PROJ-TPL-20261206（用户要求）：按项目授权标题行两个新列 —— 设置为模板 / 跟随哪个模板
-    perm_tpl_all:          { zh: '该项目全部设置',     en: 'All settings of this project',  vi: 'Toàn bộ cài đặt dự án này' },
+    perm_tpl_all:          { zh: '该项目全部设置',     en: 'All settings',                  vi: 'Toàn bộ cài đặt' },
     perm_tpl_set:          { zh: '设置为模板？',       en: 'Set as template?',              vi: 'Đặt làm mẫu?' },
     perm_tpl_yes:          { zh: '是',                en: 'Yes',                           vi: 'Có' },
     perm_tpl_no:           { zh: '否',                en: 'No',                            vi: 'Không' },
@@ -49269,10 +49269,61 @@ function _projFollowSel(pid){
   var dis = (locked || _faEdit()) ? ' disabled' : '';
   var st  = locked ? 'opacity:.55;cursor:not-allowed;' : '';
   var tt  = locked ? _permTr('perm_tpl_locked', '暂无模板：先在上方任一项目把「设置为模板？」选为「是」') : '';
+  /* ★PROJ-TPL-FIT-20261206：宽度写死 210px —— 三语占位/项目名长短不同，auto 宽度会让整行左右晃 */
   var html = '<select class="pperm-followsel" data-pid="' + pid + '" data-cur="' + _permEsc(cur) + '"'
-    + ' style="padding:2px 4px;min-width:150px;max-width:240px;' + st + '"' + dis
+    + ' style="padding:2px 4px;width:210px;min-width:210px;max-width:210px;flex:none;box-sizing:border-box;' + st + '"' + dis
     + (tt ? ' title="' + _permEsc(tt) + '"' : '') + '>' + opts + '</select>';
   return { html: html, locked: locked };
+}
+/* ★PROJ-TPL-FIT-20261206（用户要求：切语言时字段不能左右晃动）：
+   两个列的标签按【三语里最长的那一版】用 canvas 实测像素宽后锁定盒宽；
+   下拉框宽度写死。这样 zh/en/vi 切换时整行几何完全不变。 */
+var _PERM_LBL_W = { tpl: 0, follow: 0 };
+function _permMeasureText(txt, el){
+  try{
+    var cv = window.__permMeasureCanvas || (window.__permMeasureCanvas = document.createElement('canvas'));
+    var cx = cv.getContext('2d');
+    var cs = window.getComputedStyle(el);
+    cx.font = cs.font || (cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily);
+    return cx.measureText(String(txt || '')).width;
+  }catch(e){ return String(txt || '').length * 7; }
+}
+function _permFitSummaryLabels(){
+  var tplEl = document.querySelector('#projList .pperm-tplcell > .pperm-lbl');
+  var folEl = document.querySelector('#projList .pperm-followcell > .pperm-lbl');
+  if (!tplEl && !folEl) return;
+  var E = window.__EXTRA_I18N || {};
+  var langs = ['zh', 'en', 'vi'];
+  function longest(fn, el){
+    var m = 0;
+    langs.forEach(function(l){ m = Math.max(m, _permMeasureText(fn(l), el)); });
+    return Math.ceil(m) + 2;
+  }
+  function apply(el, w){
+    el.style.width = w + 'px';
+    el.style.minWidth = w + 'px';
+    el.style.display = 'inline-block';
+    el.style.whiteSpace = 'nowrap';
+    el.style.flex = 'none';
+  }
+  if (tplEl){
+    if (!_PERM_LBL_W.tpl){
+      _PERM_LBL_W.tpl = longest(function(l){
+        var a = (E.perm_tpl_all && E.perm_tpl_all[l]) || '';
+        var b = (E.perm_tpl_set && E.perm_tpl_set[l]) || '';
+        return a + ' · ' + b;
+      }, tplEl);
+    }
+    apply(tplEl, _PERM_LBL_W.tpl);
+  }
+  if (folEl){
+    if (!_PERM_LBL_W.follow){
+      _PERM_LBL_W.follow = longest(function(l){
+        return (E.perm_tpl_follow && E.perm_tpl_follow[l]) || '';
+      }, folEl);
+    }
+    apply(folEl, _PERM_LBL_W.follow);
+  }
 }
 /* 模板标记变化后，原地刷新所有「跟随哪个模板？」下拉（不重建表格，避免丢掉未保存的改动） */
 function _refreshFollowSels(){
@@ -49403,19 +49454,19 @@ async function buildProjPerm(uid){
     // ★PROJ-TPL-20261206：标题行 = 项目标题 + 「该项目全部设置 · 设置为模板？」+「跟随哪个模板？」
     // ★PERM-ZEBRA-20261019：隔行浅灰（第 2/4/6… 行）
     return `<details class="pproj${(_pi % 2) ? ' pproj-alt' : ''}" data-pid="${p.id}" style="border:1px solid #eee;border-radius:4px;margin-bottom:6px;">
-      <summary style="cursor:pointer;padding:6px 8px;font-size:12.5px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <span style="flex:1 1 200px;min-width:0;">${_permEsc(title)}</span>
+      <summary style="cursor:pointer;padding:6px 8px;font-size:12.5px;display:flex;align-items:center;gap:10px;flex-wrap:nowrap;">
         <span class="pperm-tplcell" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#555;flex:none;">
-          <span style="color:#888;">${_permTr('perm_tpl_all','该项目全部设置')} · ${_permTr('perm_tpl_set','设置为模板？')}</span>
-          <select class="pperm-tplsel" data-pid="${p.id}" style="padding:2px 4px;background:${isTpl ? '#c8e6c9' : ''};"${_faEdit()?' disabled':''}>
+          <span class="pperm-lbl" style="color:#888;">${_permTr('perm_tpl_all','该项目全部设置')} · ${_permTr('perm_tpl_set','设置为模板？')}</span>
+          <select class="pperm-tplsel" data-pid="${p.id}" style="padding:2px 4px;width:78px;min-width:78px;max-width:78px;flex:none;box-sizing:border-box;background:${isTpl ? '#c8e6c9' : ''};"${_faEdit()?' disabled':''}>
             <option value="yes"${isTpl?' selected':''}>${_permTr('perm_tpl_yes','是')}</option>
             <option value="no"${isTpl?'':' selected'}>${_permTr('perm_tpl_no','否')}</option>
           </select>
         </span>
         <span class="pperm-followcell" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#555;flex:none;">
-          <span style="color:#888;">${_permTr('perm_tpl_follow','跟随哪个模板？')}</span>
+          <span class="pperm-lbl" style="color:#888;">${_permTr('perm_tpl_follow','跟随哪个模板？')}</span>
           ${_fl.html}
         </span>
+        <span title="${_permEsc(title)}" style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${_permEsc(title)}</span>
       </summary>
       <div class="pproj-body" style="padding:4px 10px 8px;"></div>
     </details>`;
@@ -49426,6 +49477,8 @@ async function buildProjPerm(uid){
     <input id="projSearch" placeholder="${_permTr('perm_proj_search_ph','搜索项目（合同号 / 客户 / 省份）')}" style="width:100%;max-width:360px;padding:5px 8px;margin-bottom:8px;" />
     <div id="projList">${list.length ? projHtml : `<div style="color:#888;font-size:12px;padding:6px;">${_permTr('perm_proj_empty','暂无签约项目')}</div>`}</div>
   `;
+  /* ★PROJ-TPL-FIT-20261206：锁死两个列的标签宽度（三语最长版），切语言不左右晃动 */
+  try { _permFitSummaryLabels(); } catch (_e) {}
 
   // 搜索过滤
   const si = document.getElementById('projSearch');
