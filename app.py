@@ -9093,6 +9093,9 @@ SYS_COMMON_DEFAULTS = {
     "fin_cn": "view",           # 中国财务报表
     "fin_rest": "view",         # 合并 + 越南看板 + 合并看板（三合一，只读）
     "usr_notify": "hide",       # ★APPR-CC-20261205：公共模块 6.5 设为知会人（edit=所有审批送达）
+    # ★PERM-TPLUI-20261206：公共模块 6.6 项目模板设置操作界面
+    #   （hide=两列都不显示 / view=显示但下拉锁死 / edit=可改），默认可见但锁死
+    "usr_tpl": "view",
     "lib_cost": "view",         # ★LIB-COST-20261104：资料库-成本核算（公用模块新增，财务管理之下）
     "eq_data": "hide",          # 总投资/中国投资/越南投资（三合一）★EQ-DATA-HIDE-20261106：默认隐藏
     "eq_holders": "hide",       # 股东结构

@@ -42497,6 +42497,11 @@ function wonDetailLinkCell(p, field, labelKey) {
     perm_c_usr_notify:          { zh: '设置为知会人吗？（开启后所有审批都会发送给该用户，由该用户提醒审批人完成）', en: 'Notify on all approvals (this user receives every approval and reminds the approvers)', vi: 'Nhận thông báo mọi phê duyệt (người này nhận mọi phiếu và nhắc người duyệt hoàn tất)' },
     perm_c_usr_notify_on:       { zh: '是（知会所有审批）', en: 'Yes (notify all)', vi: 'Có (báo mọi phê duyệt)' },
     perm_c_usr_notify_off:      { zh: '否', en: 'No', vi: 'Không' },
+    // ★PERM-TPLUI-20261206：公共模块 6.6 —— 项目模板设置操作界面（控制按项目授权标题行两列）
+    perm_c_usr_tpl:             { zh: '项目模板设置操作界面（控制「设置为模板？」和「跟随哪个模板？」两列）', en: 'Project template settings (controls the "Set as template?" and "Follow which template?" columns)', vi: 'Cài đặt mẫu dự án (điều khiển 2 cột "Đặt làm mẫu?" và "Theo mẫu nào?")' },
+    perm_c_usr_tpl_hide:        { zh: '隐藏', en: 'Hidden', vi: 'Ẩn' },
+    perm_c_usr_tpl_view:        { zh: '可见', en: 'Visible', vi: 'Hiển thị' },
+    perm_c_usr_tpl_edit:        { zh: '可编辑', en: 'Editable', vi: 'Có thể sửa' },
     perm_p_appr_view:           { zh: '可见', en: 'Visible', vi: 'Hiển thị' },
     // ★APPR-CC-20261205：知会人催办入口
     appr_remind_btn:            { zh: '提醒审批人', en: 'Remind approvers', vi: 'Nhắc người duyệt' },
@@ -48433,6 +48438,14 @@ function switchTab(t){
     p.style.display = (x===t)? "block":"none";
   });
   document.querySelectorAll(".modal-tabs .tab").forEach(el=>el.classList.toggle("active",el.dataset.tab===t));
+  /* ★PERM-TPLUI-20261206：切到「按项目授权」时按 6.6 的【实时值】就地套用档位，
+     这样在公共模块里改完 6.6 不用关弹窗重开，切过去就能看到 隐藏/锁死/可编辑 的效果。 */
+  if (t === 'proj'){
+    try{
+      _TPLU_LEVEL = _tplUiLevel(window.__curVisUid);
+      _tplUiApplyToDom();
+    }catch(e){}
+  }
 }
 document.querySelectorAll(".modal-tabs .tab").forEach(el=>el.addEventListener("click",()=>switchTab(el.dataset.tab)));
 
@@ -48905,7 +48918,18 @@ var COMMON_PERM_DEFS = [
       /* ★APPR-CC-20261205（用户 2026-12-05）：6.5 设为知会人 —— 是=所有审批都送达该用户 */
       {k:'usr_notify', n:'设置为知会人吗？（开启后所有审批都会发送给该用户，由该用户提醒审批人完成）',
         o:['hide','edit'], d:'hide', labels:{hide:'否', edit:'是（知会所有审批）'},
-        labelKeys:{hide:'perm_c_usr_notify_off', edit:'perm_c_usr_notify_on'}}
+        labelKeys:{hide:'perm_c_usr_notify_off', edit:'perm_c_usr_notify_on'}},
+      /* ★PERM-TPLUI-20261206（用户要求）：6.6 项目模板设置操作界面 ——
+         管「按项目授权」标题行那两列（「设置为模板？」「跟随哪个模板？」）：
+           隐藏   = 两列整块都不显示（项目名照常显示、照常点开改明细）；
+           可见   = 两列都显示，但下拉灰掉点不动（仍能看到当前跟随哪个模板）；
+           可编辑 = 正常可改。
+         存储：perms.common.usr_tpl（无 block → 走公共模块新键，与 6.5 usr_notify 同构）。
+         未配置时的兜底在 _tplUiLevel()：超级用户 tom/admin/cuong/james = edit，其余 = view。 */
+      {k:'usr_tpl', n:'项目模板设置操作界面（控制「设置为模板？」和「跟随哪个模板？」两列）',
+        o:['hide','view','edit'], d:'view',
+        labels:{hide:'隐藏', view:'可见', edit:'可编辑'},
+        labelKeys:{hide:'perm_c_usr_tpl_hide', view:'perm_c_usr_tpl_view', edit:'perm_c_usr_tpl_edit'}}
   ]}
 ];
 var COMMON_LEVEL_LABEL = { hide:'隐藏', view:'查看（只读）', edit:'编辑（可修改）' };
@@ -48949,6 +48973,7 @@ function _commonStateFor(uid){
 function buildCommonPerm(uid){
   const wrap = document.getElementById('commonPerm');
   if(!wrap) return;
+  _TPLU_LIVE = false;    // ★PERM-TPLUI-20261206：重建期间禁止读 6.6 的 DOM（会读到上一个用户的残留值）
   const st = _commonStateFor(uid);
   // ★PERM-CONTRACT-20261110：USR-* 旧区块现在统一存在 perms.blocks 里，
   //   同时兼容顶层旧键；company/allow 经 permLvNorm4 映射成 view/edit 后回显。
@@ -48965,6 +48990,9 @@ function buildCommonPerm(uid){
     }
     const d = permLvNorm4(v);
     if (d && it.o.indexOf(d) >= 0) return d;
+    /* ★PERM-TPLUI-20261206：6.6「项目模板设置操作界面」未配置时不能死用 d:'view' ——
+       超级用户（tom/admin/cuong/james）必须回显「可编辑」，与 _tplUiLevelStored() 同口径。 */
+    if (it.k === 'usr_tpl') return _tplUiLevelStored(uid);
     return it.d;                       // 未配置 → 系统默认
   };
   // 三语：图例（写死中文做兜底）
@@ -49012,6 +49040,7 @@ function buildCommonPerm(uid){
     sel.addEventListener('change', sync);
     sync();
   });
+  _TPLU_LIVE = true;   // ★PERM-TPLUI-20261206：6.6 已渲染完毕，之后允许读它的实时值
 }
 
 function collectCommon(){
@@ -49237,6 +49266,73 @@ var _PROJ_TPL_FLAG = {};   // pid -> true（该项目被设为模板）
 var _PROJ_FOLLOW   = {};   // pid -> 跟随的模板 pid
 var _PROJ_TITLES   = {};   // pid -> 标题（合同号 · 客户 · 省份）
 
+/* =====================================================================
+ * ★PERM-TPLUI-20261206（用户要求）：公共模块 6.6「项目模板设置操作界面」
+ *   一条权限管两列（「设置为模板？」「跟随哪个模板？」），三档：
+ *     hide = 两列都不渲染（项目名照常显示、<details> 照常展开改明细）
+ *     view = 两列都渲染但下拉 disabled（能看到当前值，点不动）
+ *     edit = 正常可改
+ *   存储 = perms.common.usr_tpl；未配置时兜底：
+ *     超级用户（tom/admin/cuong/james）= edit，其余 = view。
+ * ===================================================================== */
+var _TPLU_LEVEL = 'view';                 // 当前面板渲染用的档位（hide|view|edit）
+var _TPLU_LIVE  = false;                  // 6.6 下拉已渲染完毕 → 允许读实时值
+var _TPLU_SUPER = ['tom', 'admin', 'cuong', 'james'];
+/* 只看存储值 + 默认兜底（不看 DOM，供 buildCommonPerm 渲染 6.6 时回显用） */
+function _tplUiLevelStored(uid){
+  var st = _commonStateFor(uid);
+  var v = permLvNorm4(st && st['usr_tpl']);
+  if (v === 'hide' || v === 'view' || v === 'edit') return v;
+  /* 未配置 → 超级用户给「可编辑」，其他人给「可见（锁死）」 */
+  try{
+    var u = (uid && typeof usersData !== 'undefined' && usersData)
+      ? usersData.find(function(x){ return x.id === uid; }) : null;
+    var ln = String((u && (u.login || u.username)) || '').trim().toLowerCase();
+    if (ln && _TPLU_SUPER.indexOf(ln) >= 0) return 'edit';
+  }catch(e2){}
+  return 'view';
+}
+function _tplUiLevel(uid){
+  /* 6.6 下拉已渲染 → 以【实时值】为准：改完立刻切到「按项目授权」页签就能看到效果，
+     不必关掉弹窗重开。_TPLU_LIVE 由 buildCommonPerm 置位，避免读到上一个用户残留的 DOM。 */
+  if (_TPLU_LIVE){
+    try{
+      var live = document.querySelector('#commonPerm .cperm-row[data-key="usr_tpl"] select.cperm-sel');
+      if (live && live.value){
+        var lv0 = permLvNorm4(live.value);
+        if (lv0 === 'hide' || lv0 === 'view' || lv0 === 'edit') return lv0;
+      }
+    }catch(e){}
+  }
+  return _tplUiLevelStored(uid);
+}
+/* 把当前 _TPLU_LEVEL 就地套到已渲染的标题行上（不重建表格，不丢未保存的改动） */
+function _tplUiApplyToDom(){
+  var show = (_TPLU_LEVEL !== 'hide');
+  var ro   = (_TPLU_LEVEL !== 'edit');
+  try{
+    /* 打开面板时是「隐藏」→ 两列根本没渲染过，此时切回 可见/可编辑 必须重建一次
+       （先把当前未保存的明细改动收进 PERMS_STATE，避免重建丢改动） */
+    if (show && !document.querySelector('#projList .pperm-tplcell')){
+      try{
+        var _uid = window.__curVisUid;
+        var _b = (typeof PERMS_STATE !== 'undefined' && _uid && PERMS_STATE[_uid]) ? PERMS_STATE[_uid] : null;
+        if (_b && typeof collectProjects === 'function'){
+          var _p = collectProjects();
+          if (_p && Object.keys(_p).length) _b.projects = _p;
+        }
+      }catch(_e0){}
+      if (typeof buildProjPerm === 'function') buildProjPerm(window.__curVisUid);
+      return;
+    }
+    document.querySelectorAll('#projList .pperm-tplcell, #projList .pperm-followcell').forEach(function(el){
+      el.style.display = show ? 'flex' : 'none';
+    });
+    document.querySelectorAll('#projList select.pperm-tplsel').forEach(function(s){ s.disabled = ro; });
+    if (show) _refreshFollowSels();     // 跟随下拉的 disabled = 无模板(locked) || 只读(ro)
+  }catch(e){}
+}
+
 function _permEsc(s){
   return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
     return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c];
@@ -49266,7 +49362,8 @@ function _projFollowSel(pid){
   opts = locked
     ? '<option value="">' + _permTr('perm_tpl_none_opt', '（暂无模板）') + '</option>'
     : '<option value="">' + _permTr('perm_tpl_follow_none', '不跟随模板') + '</option>' + opts;
-  var dis = (locked || _faEdit()) ? ' disabled' : '';
+  /* ★PERM-TPLUI-20261206：6.6 选「可见」时这个下拉也必须灰掉（_TPLU_LEVEL !== 'edit'） */
+  var dis = (locked || _faEdit() || _TPLU_LEVEL !== 'edit') ? ' disabled' : '';
   var st  = locked ? 'opacity:.55;cursor:not-allowed;' : '';
   var tt  = locked ? _permTr('perm_tpl_locked', '暂无模板：先在上方任一项目把「设置为模板？」选为「是」') : '';
   /* ★PROJ-TPL-FIT-20261206：宽度写死 210px —— 三语占位/项目名长短不同，auto 宽度会让整行左右晃 */
@@ -49413,6 +49510,10 @@ async function buildProjPerm(uid){
   // 并发去重：多次调用（打开弹窗 + 后台刷新）只让最后一次真正渲染
   var _myToken = ++_PROJ_RENDER_TOKEN;
   const st = _projStateFor(uid);
+  /* ★PERM-TPLUI-20261206：先定档位（6.6 项目模板设置操作界面）—— 后续 _projFollowSel 也会读它 */
+  _TPLU_LEVEL = _tplUiLevel(uid);
+  const _tplShow = (_TPLU_LEVEL !== 'hide');
+  const _tplRO   = (_TPLU_LEVEL !== 'edit');
   // ★PERM-KEEP-OPEN-20261019（用户要求：点保存后下拉列表不要收缩回去，保持原样）：
   //   重建表格前先记下「已展开的项目 / 搜索词 / 滚动位置」，渲染完成后原样还原。
   const _prevOpen = Array.prototype.map.call(wrap.querySelectorAll('.pproj[open]'), function(d){ return String(d.getAttribute('data-pid')); });
@@ -49459,17 +49560,17 @@ async function buildProjPerm(uid){
     return `<details class="pproj${(_pi % 2) ? ' pproj-alt' : ''}" data-pid="${p.id}" style="border:1px solid #eee;border-radius:4px;margin-bottom:6px;">
       <summary style="cursor:pointer;padding:6px 8px;font-size:12.5px;display:flex;align-items:center;gap:10px;flex-wrap:nowrap;">
         <span title="${_permEsc(title)}" style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${_permEsc(title)}</span>
-        <span class="pperm-tplcell" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#555;flex:none;">
+        ${_tplShow ? `<span class="pperm-tplcell" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#555;flex:none;">
           <span class="pperm-lbl" style="color:#888;">${_permTr('perm_tpl_all','该项目全部设置')} · ${_permTr('perm_tpl_set','设置为模板？')}</span>
-          <select class="pperm-tplsel" data-pid="${p.id}" style="padding:2px 4px;width:78px;min-width:78px;max-width:78px;flex:none;box-sizing:border-box;background:${isTpl ? '#c8e6c9' : ''};"${_faEdit()?' disabled':''}>
+          <select class="pperm-tplsel" data-pid="${p.id}" style="padding:2px 4px;width:78px;min-width:78px;max-width:78px;flex:none;box-sizing:border-box;background:${isTpl ? '#c8e6c9' : ''};${_tplRO ? 'opacity:.55;cursor:not-allowed;' : ''}"${(_faEdit() || _tplRO) ? ' disabled' : ''}>
             <option value="yes"${isTpl?' selected':''}>${_permTr('perm_tpl_yes','是')}</option>
             <option value="no"${isTpl?'':' selected'}>${_permTr('perm_tpl_no','否')}</option>
           </select>
-        </span>
-        <span class="pperm-followcell" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#555;flex:none;">
+        </span>` : ''}
+        ${_tplShow ? `<span class="pperm-followcell" onclick="event.stopPropagation();" style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#555;flex:none;">
           <span class="pperm-lbl" style="color:#888;">${_permTr('perm_tpl_follow','跟随哪个模板？')}</span>
           ${_fl.html}
-        </span>
+        </span>` : ''}
       </summary>
       <div class="pproj-body" style="padding:4px 10px 8px;"></div>
     </details>`;
@@ -49597,10 +49698,17 @@ function collectProjects(){
     delete obj['whole'];
     /* ★PROJ-TPL-20261206：标题行两列（是否模板 / 跟随哪个模板）必须先落地，
        它们跟「明细是否展开」无关，折叠状态下也要能改、能存。 */
+    /* ★PERM-TPLUI-20261206（防数据丢失）：6.6 = 隐藏 时这两个控件根本不渲染，
+       此时必须【沿用内存原值】—— 旧写法 else 分支会 delete，导致管理员把某人设成
+       「隐藏」后一点保存，就把该用户所有项目的 __tpl / __follow 全部抹掉。 */
     const tsel = pEl.querySelector('summary select.pperm-tplsel');
-    if (tsel && tsel.value === 'yes') obj.__tpl = 1; else delete obj.__tpl;
+    if (tsel){
+      if (tsel.value === 'yes') obj.__tpl = 1; else delete obj.__tpl;
+    }
     const fsel = pEl.querySelector('summary select.pperm-followsel');
-    if (fsel && fsel.value) obj.__follow = String(fsel.value); else delete obj.__follow;
+    if (fsel){
+      if (fsel.value) obj.__follow = String(fsel.value); else delete obj.__follow;
+    }
     const bodyEl = pEl.querySelector('.pproj-body');
     const expanded = !!(bodyEl && bodyEl.getAttribute('data-filled'));
     if (!expanded){
