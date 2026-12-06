@@ -3230,8 +3230,12 @@ window.__finShakeReport = function (ms) {
     text-align:center; box-sizing:border-box;
     box-shadow:0 1px 3px rgba(0,0,0,.25);
     animation:pendBadgePop .25s ease-out;
-    pointer-events:none; z-index:5;
+    /* ★APPR-NAV-PAGE-20261206：角标本身可点（点角标=待办抽屉，点文字=审批页面）。
+       原来 pointer-events:none，导致角标上的点击永远穿透到按钮、抽屉打不开。 */
+    pointer-events:auto; cursor:pointer; z-index:5;
   }
+  /* 角标只有 10px，向外扩 6px 命中区，方便点击 */
+  #pendBadge::after { content:''; position:absolute; inset:-6px; border-radius:8px; }
   /* 给导航按钮右侧留出足够空间，确保角标与文字彻底分离 */
   .tb-item.has-pend-badge { padding-right:32px; }
   .tb-item.active.has-pend-badge { padding-right:34px; }
@@ -4643,7 +4647,9 @@ window.lib_switchTab = window.lib_switchTab || function (k) {
     <!-- ★NAV-APPROVALS-20261018：审批导航按钮（三语：审批 / Approvals / Phê duyệt）。
          文案走 data-i18n="nav_approvals"（定义在 __EXTRA_I18N，不写进锁死的 I18N 字典），
          角标 #pendBadge 保持原样（待审数量，0 时由脚本隐藏）。 -->
-    <button class="tb-item" data-view="approvals" onclick="switchView('approvals')"><span class="tb-label" data-i18n="nav_approvals">审批</span><span class="pend-badge" id="pendBadge">0</span></button>
+    <!-- ★APPR-NAV-PAGE-20261206（用户 2026-12-06 更正）：点顶部「审批」必须进入【审批页面】，
+         不能只弹抽屉；抽屉（含催办）改为点角标 #pendBadge 弹出，两者互不影响。 -->
+    <button class="tb-item" data-view="approvals" onclick="switchView('approvals')"><span class="tb-label" data-i18n="nav_approvals">审批</span><span class="pend-badge" id="pendBadge" onclick="event.stopPropagation();openApprovalCenter()" title="待我审批（点击查看待办抽屉）">0</span></button>
     <button class="tb-item" data-view="users" onclick="switchView('users')">Users</button>
   </div>
   <div class="tb-right">
@@ -36494,11 +36500,14 @@ var PROD_EQUIP_FAULT_KB = {
     <span class="close" onclick="closeApprovalCenter()">×</span>
   </div>
   <div class="drawer-tabs" id="drawerTabs">
-    <span class="dtab active" data-scope="todo" onclick="switchDrawerScope('todo')">待我审批</span>
-    <span class="dtab" data-scope="mine" onclick="switchDrawerScope('mine')">我发起的</span>
-    <span class="dtab" id="dtabAll" data-scope="all" onclick="switchDrawerScope('all')">全部记录</span>
+    <span class="dtab active" data-scope="todo" data-i18n="appr_tab_todo" onclick="switchDrawerScope('todo')">待我审批</span>
+    <span class="dtab" data-scope="mine" data-i18n="appr_tab_mine" onclick="switchDrawerScope('mine')">我发起的</span>
+    <span class="dtab" id="dtabAll" data-scope="all" data-i18n="appr_tab_all" onclick="switchDrawerScope('all')">全部记录</span>
   </div>
   <div class="drawer-body" id="drawerBody"></div>
+  <div class="drawer-foot" style="padding:8px 14px 24px;border-top:1px solid #eee;background:#fafafa;text-align:center;">
+    <button type="button" class="appr-mini" data-i18n="appr_open_center" onclick="closeApprovalCenter();switchView('approvals')">打开审批中心页面</button>
+  </div>
 </div>
 
 <div class="toast-overlay" id="toastOverlay"><div class="toast" id="toast"></div></div>
@@ -42493,6 +42502,11 @@ function wonDetailLinkCell(p, field, labelKey) {
     appr_remind_btn:            { zh: '提醒审批人', en: 'Remind approvers', vi: 'Nhắc người duyệt' },
     appr_remind_done:           { zh: '已提醒审批人', en: 'Approvers reminded', vi: 'Đã nhắc người duyệt' },
     appr_cc_badge:              { zh: '知会', en: 'CC', vi: 'CC' },
+    // ★APPR-NAV-DRAWER-20261206：顶部「审批」弹出的待办抽屉（页签 + 跳转按钮）
+    appr_tab_todo:              { zh: '待我审批', en: 'To approve', vi: 'Chờ tôi duyệt' },
+    appr_tab_mine:              { zh: '我发起的', en: 'My requests', vi: 'Tôi gửi' },
+    appr_tab_all:               { zh: '全部记录', en: 'All records', vi: 'Tất cả' },
+    appr_open_center:           { zh: '打开审批中心页面', en: 'Open Approvals page', vi: 'Mở trang phê duyệt' },
     // 公共模块：其它文案
     perm_common_legend:  { zh: '按模块统一授权：隐藏 / 查看（只读，看得见但改不了）/ 编辑（可增删改）。', en: 'Per-module: hide / view (read-only) / edit (full).', vi: 'Theo mô-đun: ẩn / xem (chỉ đọc) / sửa.' },
     perm_legacy_summary: { zh: '旧版区块权限（过渡保留，含「用户与授权」USR-*，阶段 6 清理）', en: 'Legacy block permissions (kept temporarily, incl. USR-*)', vi: 'Quyền khối cũ (tạm giữ, gồm USR-*)' },
@@ -44299,7 +44313,9 @@ function loadApprovedCache(){
   fetch('/api/approval-requests?scope=mine&me=' + encodeURIComponent(me))
     .then(function(r){ return r.json(); })
     .then(function(d){
-      if (d && d.ok && d.items) {
+      /* ★APPR-OK-20261206：/api/approval-requests 返回 {"items":[...]}，没有 ok 字段；
+         旧写法要求 d.ok 导致缓存/角标/抽屉永远判空。改为只看 items。 */
+      if (d && Array.isArray(d.items)) {
         d.items.forEach(function(it){
           if (it.status === 'approved') APPROVED_CACHE[it.block_id] = true;
         });
@@ -49756,7 +49772,8 @@ function startSingleUsePolling(bid, target_id){
     fetch('/api/approval-requests?scope=mine&me=' + encodeURIComponent(me))
       .then(function(r){ return r.json(); })
       .then(function(d){
-        const items = (d && d.ok) ? d.items : [];
+        /* ★APPR-OK-20261206：该接口无 ok 字段 */
+        const items = (d && Array.isArray(d.items)) ? d.items : [];
         const hit = items.find(function(x){
           return x.block_id === bid && String(x.target_id) === String(target_id) && (x.persist === 'single-use');
         });
@@ -50099,8 +50116,12 @@ function renderApprovals(){
     /* ★APPR-CC-20261205：项目名称 + 知会人（知会人含当前用户时高亮，便于其去催办） */
     var _prjText = apprProjectName(x);
     var _meName = (authUser && authUser.username) || '';
+    /* ★APPR-CC-DEDUP-20261206：知会人按显示名去重（避免同名账号重复显示） */
+    var _nSeen = {};
     var notifyHtml = apprNotify(x).map(function(a){
       var nm = userNameById(a)||a;
+      if (_nSeen[nm]) return '';
+      _nSeen[nm] = 1;
       return '<span class="appr-avatar'+(String(a)===String(_meName)?' appr-notify-me':'')+'"><span class="dot"></span>'+escapeHtml(nm)+'</span>';
     }).join('') || '<span style="color:#aaa">-</span>';
     var canResolve = x.status === 'pending';
@@ -50922,6 +50943,11 @@ function switchDrawerScope(scope){
 function openApprovalCenter(){
   document.getElementById("drawer").classList.add("open");
   document.getElementById("drawerMask").classList.add("show");
+  /* ★APPR-NAV-DRAWER-20261206：每次打开都回到「待我审批」页签，避免上次停在「全部记录」导致看不到自己的待办 */
+  DRAWER_SCOPE = 'todo';
+  document.querySelectorAll('#drawerTabs .dtab').forEach(function(el){
+    el.classList.toggle('active', el.getAttribute('data-scope') === 'todo');
+  });
   // 按权限决定是否显示"全部记录"页签（APP-L3：C类，需特别授权）
   var dtabAll = document.getElementById('dtabAll');
   if (dtabAll) dtabAll.style.display = permVisible('APP-L3') ? '' : 'none';
@@ -50944,7 +50970,8 @@ function refreshPendBadge(){
     .then(function(r){ return r.json(); })
     .then(function(d){
       let n = 0;
-      if (d && d.ok && Array.isArray(d.items)) {
+      /* ★APPR-OK-20261206：角标必须只认 items —— 该接口没有 ok 字段，旧判断导致角标恒为 0 */
+      if (d && Array.isArray(d.items)) {
         // 只数真正待审的（后端 scope=todo 通常已过滤，这里再兜底一次）
         n = d.items.filter(function(x){ return !x.status || x.status === 'pending'; }).length;
       }
@@ -50974,7 +51001,8 @@ function renderDrawer(){
     .then(function(r){ return r.json(); })
     .then(function(d){
       /* ★APPR-PROJ-20261205：个人审批抽屉同样按项目授权过滤 */
-      let pend = (d && d.ok) ? d.items.filter(function(x){ return apprCanSee(x); }) : [];
+      /* ★APPR-OK-20261206：该接口无 ok 字段，旧判断导致抽屉永远空白 */
+      let pend = (d && Array.isArray(d.items)) ? d.items.filter(function(x){ return apprCanSee(x); }) : [];
       // "全部记录"对非待审项也展示状态标签
       if(pend.length===0){ body.innerHTML='<div class="req-empty">'+(t.user_approve_empty||'暂无审批记录')+'</div>'; refreshPendBadge(); return; }
       // 记录 id → 请求对象，供 resolveReq 快捷通过/驳回时回写收货单状态
@@ -61338,7 +61366,9 @@ function closeAllModals() {
 var UI_LOCK_SELECTORS = ['.modal-overlay.show', '.cm-mask.show', '.modal-mask.show',
                          '.drawer-mask.show', '.cpr-overlay.show', '.addm-overlay.show',
                          '.addm-sum-overlay.show', '.addm-alert-overlay.show',
-                         '.dash-chart-lightbox.show', '.appr-drawer-mask.show'];
+                         '.dash-chart-lightbox.show', '.appr-drawer-mask.show',
+                         /* ★NAV-LOCK-LIB-20261206：资料库「在线阅览」二级弹窗打开时同样锁死顶部导航 */
+                         '.libview-ov.show'];
 // 注：失败项目编辑弹窗已随编辑功能一并移除，其 ID 不再列入（避免查不到的空引用）
 var UI_LOCK_IDS = ['mask','cmMask','drawerMask','apprDrawerMask','wonModal','crmModal',
                    'exportConfirmModal','ptEditorModal','detailViewModal','overviewModal',
@@ -61409,12 +61439,20 @@ function isAnyModalOpen(){
 var _uiLockState = null;
 var _uiLockSince = 0;
 function updateNavLock(force){
-  var open = isAnyModalOpen();
+  /* ★NAV-LOCK-LIB-20261206（用户要求）：进入资料库二级页面（项目/文件夹下钻）或
+     任何二级模态框时，顶部其它导航标签必须锁死，只有退回上一级才能点。
+     __NAV_HARD_LOCK 由资料库自己维护（进入项目=true，返回项目/切页签/换视图=false），
+     它是「业务态」而不是「弹窗态」，因此不受下面 6 秒自愈解锁的影响。 */
+  var hard = !!window.__NAV_HARD_LOCK;
+  var open = isAnyModalOpen() || hard;
 
   // 自愈保险：若导航持续处于锁定状态超过 6 秒，强制解锁。
   // 防止因误判（例如别的逻辑给某个遮罩元素设置过 inline display）
   // 导致导航永久不可点——这正是"标签切换没反应"的根因。
-  if (open) {
+  // ★硬锁（资料库二级页面）不走自愈，否则用户在里面停留 6 秒后导航又会活过来。
+  if (open && hard) {
+    _uiLockSince = 0;
+  } else if (open) {
     if (!_uiLockSince) _uiLockSince = Date.now();
     else if (Date.now() - _uiLockSince > 6000) {
       open = false;          // 超时强制解锁
@@ -61432,6 +61470,12 @@ function updateNavLock(force){
   // 2) 锁定背景表头排序/筛选（见 CSS: body.ui-locked .sort-indicator 等）
   document.body.classList.toggle('ui-locked', open);
 }
+/* ★NAV-LOCK-LIB-20261206：资料库二级页面硬锁开关（不受 6 秒自愈影响） */
+function setLibNavLock(on){
+  window.__NAV_HARD_LOCK = !!on;
+  try { updateNavLock(true); } catch(e){}
+}
+try { window.setLibNavLock = setLibNavLock; } catch(e){}
 // 监听 body 子树中 class/style 变化（覆盖所有弹窗，含后续新增），防抖后统一判定
 (function(){
   var _t=null;
@@ -61482,6 +61526,8 @@ function updateNavLock(force){
       if (!document.body.classList.contains('nav-locked')) return;
       // 事件已命中标签本身说明未被禁用，交给原有逻辑处理
       if (e.target && e.target.closest && e.target.closest('.tb-item')) return;
+      // ★NAV-LOCK-LIB-20261206：资料库二级页面硬锁期间，绝不允许用坐标反查「强行切页」
+      if (window.__NAV_HARD_LOCK) return;
       // 严格判定：确实有弹窗打开时，保持锁定
       try { if (typeof isAnyModalOpen === 'function' && isAnyModalOpen()) return; } catch (err) {}
       var x = e.clientX, y = e.clientY;
@@ -61661,6 +61707,12 @@ function switchView(name) {
   window.currentView = name;
   // 切换视图前关闭所有弹窗
   closeAllModals();
+  /* ★APPR-NAV-PAGE-20261206：换页时把审批抽屉收起，避免「抽屉盖在别的页面上」 */
+  try { if (typeof closeApprovalCenter === 'function') closeApprovalCenter(); } catch (e) {}
+  /* ★NAV-LOCK-LIB-20261206：任何换页都意味着离开了资料库二级页面 → 解除硬锁 */
+  try { if (typeof setLibNavLock === 'function') setLibNavLock(false); } catch (e) {}
+  /* 回到资料库时，若它还停在某个项目（二级页面）里，重新上锁，保持「在二级里就不能切页签」 */
+  try { if (name === 'library' && typeof window.__libSyncNavLock === 'function') window.__libSyncNavLock(); } catch (e) {}
   /* ★离开财务页会把 #view-finance 变 display:none（Univer 容器 0×0）→
      先收起单元格编辑框，避免 Univer 用 0 宽度排版刷告警（FIN-COLWIDTH-20261014） */
   try { if (typeof fin_stopEditBeforeHide === 'function') fin_stopEditBeforeHide(); } catch (e) {}
@@ -75363,13 +75415,22 @@ function submitAuth() {
     // ★LIB-PERM-CARD-20261019：无权项目即使被脚本/旧 DOM 直接调用也不进入（回退到卡片列表）
     if (typeof lib_canSeeProject === 'function' && !lib_canSeeProject(id)){
       LIB_PROJECT_ID = null; LIB_SELECTED = null; LIB_SEL = []; LIB_CWD = '';
+      try { if (typeof setLibNavLock === 'function') setLibNavLock(false); } catch (e) {}
       lib_renderProjectCards(); return;
     }
     LIB_PROJECT_ID = id;
     LIB_SELECTED = null; LIB_SEL = []; LIB_ANCHOR = null;
     LIB_CWD = '';
     LIB_FILTER = '';
+    /* ★NAV-LOCK-LIB-20261206：进入项目（二级页面）→ 锁死顶部其它导航标签，
+       必须先「返回项目」退回列表才能切页签。 */
+    try { if (typeof setLibNavLock === 'function') setLibNavLock(true); } catch (e) {}
     lib_loadFiles();
+  };
+
+  /* ★NAV-LOCK-LIB-20261206：把「是否停在项目二级页面」同步给导航锁（供 switchView 回资料库时调用） */
+  window.__libSyncNavLock = function(){
+    try { if (typeof setLibNavLock === 'function') setLibNavLock(!!LIB_PROJECT_ID); } catch (e) {}
   };
 
   window.lib_backToProjects = function(){
@@ -75377,6 +75438,8 @@ function submitAuth() {
     LIB_SELECTED = null; LIB_SEL = []; LIB_ANCHOR = null;
     LIB_CWD = '';
     LIB_FILTER = '';
+    /* ★NAV-LOCK-LIB-20261206：退回项目列表（一级）→ 解除导航锁 */
+    try { if (typeof setLibNavLock === 'function') setLibNavLock(false); } catch (e) {}
     lib_renderProjectCards();
   };
 
@@ -75390,6 +75453,8 @@ function submitAuth() {
     LIB_SELECTED = null; LIB_SEL = []; LIB_ANCHOR = null;
     LIB_FILTER = '';
     LIB_CWD = '';
+    /* ★NAV-LOCK-LIB-20261206：切换资料库页签 = 退回一级 → 解除导航锁 */
+    try { if (typeof setLibNavLock === 'function') setLibNavLock(false); } catch (e) {}
     lib_renderTabs();
     if(k === 'project'){
       lib_renderProjectCards();
